@@ -1,0 +1,140 @@
+// [LAYER: UI]
+//! CLI-wide systemic hardening & ergonomics regression tests:
+//! 1. Path confinement & credential protection on `FsWorkspaceScanner::read_file`/`write_file`
+//! 2. Concurrent multi-thread `fs2` locking on `FsArchBaselineStore::record_decision` (zero lost updates)
+//! 3. Secret redaction in `meow-joy/v1` protocol error responses
+//! 4. Unified `meow-joy doctor` CLI, `--strict`, `--json`, and protocol `"doctor"` contract.
+
+use meow_joy::domain::arch_models::RemediationDecision;
+use meow_joy::domain::interfaces::{IArchBaselineStore, IWorkspaceScanner};
+use meow_joy::infrastructure::arch_store::FsArchBaselineStore;
+use meow_joy::infrastructure::fs_scanner::FsWorkspaceScanner;
+use meow_joy::protocol::{dispatch_request, ProtocolRequest};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+use tempfile::TempDir;
+
+fn bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_meow-joy"))
+}
+
+fn write_rel(root: &Path, rel: &str, content: &str) {
+    let p = root.join(rel);
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(p, content).unwrap();
+}
+
+#[test]
+fn fs_workspace_scanner_enforces_path_confinement_symlink_and_credential_guards() {
+    let ws = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let root_s = ws.path().to_str().unwrap();
+
+    write_rel(ws.path(), "src/safe.rs", "pub fn ok() {}\n");
+    write_rel(ws.path(), ".env", "API_KEY=SUPER_SECRET_123456\n");
+    write_rel(outside.path(), "victim.txt", "OUTSIDE_CONTENT\n");
+
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path().join("victim.txt"), ws.path().join("escape_link.txt")).unwrap();
+
+    let scanner = FsWorkspaceScanner::new();
+
+    // Legitimate in-workspace read/write succeeds
+    assert!(scanner.read_file(root_s, "src/safe.rs").is_ok());
+    assert!(scanner.write_file(root_s, "src/safe.rs", "pub fn ok() -> u8 { 1 }\n").is_ok());
+
+    // Traversal `..`, absolute paths, credential stores, and symlink escapes MUST be rejected!
+    assert!(scanner.read_file(root_s, "../victim.txt").is_err());
+    assert!(scanner.write_file(root_s, "../pwned.txt", "bad").is_err());
+    assert!(scanner.read_file(root_s, outside.path().join("victim.txt").to_str().unwrap()).is_err());
+    assert!(scanner.read_file(root_s, ".env").is_err());
+    assert!(scanner.write_file(root_s, ".env", "OVERWRITE=1").is_err());
+    #[cfg(unix)]
+    {
+        assert!(scanner.read_file(root_s, "escape_link.txt").is_err());
+        assert!(scanner.write_file(root_s, "escape_link.txt", "OVERWRITE").is_err());
+    }
+}
+
+#[test]
+fn concurrent_arch_decision_writes_lose_zero_records_under_fs2_locking() {
+    let ws = TempDir::new().unwrap();
+    let state = TempDir::new().unwrap();
+    let root_s = ws.path().to_str().unwrap().to_string();
+    let store = Arc::new(FsArchBaselineStore::new(Some(state.path().to_path_buf())));
+
+    let mut handles = Vec::new();
+    for i in 0..8 {
+        let st = Arc::clone(&store);
+        let r = root_s.clone();
+        handles.push(std::thread::spawn(move || {
+            let dec = RemediationDecision {
+                proposal_id: format!("prop_{i}"),
+                status: "approved".to_string(),
+                merkle_root: "merkle123".to_string(),
+                rationale: format!("concurrent decision {i}"),
+                decided_epoch_ms: i as u64,
+            };
+            st.record_decision(&r, &dec).unwrap();
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let loaded = store.load_decisions(&root_s).unwrap();
+    assert_eq!(loaded.len(), 8, "fs2 locked_update_json must preserve all 8 concurrent writes");
+}
+
+#[test]
+fn protocol_error_frames_redact_embedded_secrets() {
+    let secret = "sk-ant-api03-1234567890ABCDEFGHIJKLMNOPQRSTUV";
+    let resp = dispatch_request(&ProtocolRequest {
+        v: 1,
+        id: "err-redact".to_string(),
+        method: "explain".to_string(),
+        params: json!({ "code": secret }),
+    });
+    assert!(!resp.ok);
+    let msg = resp.error.unwrap().message;
+    assert!(!msg.contains(secret), "secret leaked into protocol error response: {msg}");
+    assert!(msg.contains("[REDACTED:anthropic_key]"));
+}
+
+#[test]
+fn cli_and_protocol_workspace_doctor_contract() {
+    let state = TempDir::new().unwrap();
+    let state_s = state.path().to_str().unwrap();
+    let repo = env!("CARGO_MANIFEST_DIR");
+
+    // 1. CLI `meow-joy doctor` on MEOW-JOY itself
+    let out = bin()
+        .args(["--state-dir", state_s, "doctor", repo, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "doctor stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["schemaVersion"], "meow-joy/doctor-v1");
+    assert_eq!(v["failCount"], Value::from(0));
+    assert_eq!(v["pillars"].as_array().unwrap().len(), 5);
+
+    // 2. Protocol `doctor` method
+    let resp = dispatch_request(&ProtocolRequest {
+        v: 1,
+        id: "doc-1".to_string(),
+        method: "doctor".to_string(),
+        params: json!({ "root": repo, "stateDir": state_s }),
+    });
+    assert!(resp.ok, "protocol doctor failed: {:?}", resp.error);
+    assert!(resp.result.unwrap()["text"].as_str().unwrap().contains("Workspace Doctor"));
+
+    // 3. `meow-joy --help` surfaces Quick Workflows navigation
+    let help = bin().arg("--help").output().unwrap();
+    assert_eq!(help.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("QUICK WORKFLOWS:"));
+}

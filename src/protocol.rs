@@ -15,10 +15,12 @@ use crate::domain::trust_models::{
     VerificationLevel,
 };
 use crate::domain::visual_docs::{VisualPlateSpec, VisualTheme};
+use crate::plumbing::secret_redactor::DeterministicSecretRedactor;
 use crate::ui::arch_formatters::{
     format_arch_baseline_text, format_arch_diff_text, format_arch_explain_text,
     format_arch_proposals_text,
 };
+use crate::ui::doctor_cli::format_workspace_doctor_text;
 use crate::ui::formatters::{
     format_archive_verify_text, format_compact_report, format_docs_check_report,
     format_doctor_report, format_heal_report, format_rot_report, format_sweep_compact,
@@ -37,50 +39,18 @@ use std::path::{Path, PathBuf};
 const MAX_SERVE_LINE_BYTES: usize = 2 * 1024 * 1024;
 
 pub const SUPPORTED_METHODS: &[&str] = &[
-    "hello",
-    "capabilities",
-    "check",
-    "spider.check",
-    "docs.check",
-    "visual.plan",
-    "visual.render",
-    "visual.sweep",
-    "visual.verify-archive",
-    "skills.list",
-    "skills.get",
-    "skills.deploy",
-    "trust.scan",
-    "trust.diff",
-    "trust.zenith-review",
-    "trust.rules",
-    "trust.report",
-    "trust.ledger",
-    "trust.verify",
-    "trust.decide",
-    "trust.deploy",
-    "heal",
-    "explain",
-    "arch.baseline",
-    "arch.diff",
-    "arch.explain",
-    "arch.remediate",
-    "arch.verify",
-    "arch.history",
-    "arch.decide",
-    "sweep.scan",
-    "sweep.history",
-    "hygiene.audit",
-    "hygiene.sweep",
-    "hygiene.status",
-    "zenith.start",
-    "zenith.observe",
-    "zenith.status",
-    "zenith.list",
-    "zenith.finish",
-    "cache.stats",
-    "cache.clear",
-    "cache.evict",
-    "shutdown",
+    "hello", "capabilities", "doctor", "check", "spider.check", "docs.check",
+    "visual.plan", "visual.render", "visual.sweep", "visual.verify-archive",
+    "skills.list", "skills.get", "skills.deploy",
+    "trust.scan", "trust.diff", "trust.zenith-review", "trust.rules",
+    "trust.report", "trust.ledger", "trust.verify", "trust.decide", "trust.deploy",
+    "heal", "explain",
+    "arch.baseline", "arch.diff", "arch.explain", "arch.remediate",
+    "arch.verify", "arch.history", "arch.decide",
+    "sweep.scan", "sweep.history",
+    "hygiene.audit", "hygiene.sweep", "hygiene.status",
+    "zenith.start", "zenith.observe", "zenith.status", "zenith.list", "zenith.finish",
+    "cache.stats", "cache.clear", "cache.evict", "shutdown",
 ];
 
 fn param_str<'a>(params: &'a Value, keys: &[&str]) -> Option<&'a str> {
@@ -337,6 +307,12 @@ fn dispatch_inner(req: &ProtocolRequest) -> Result<Value, (String, String)> {
         "skills.deploy" | "trust.deploy" | "trust.scan" | "trust.diff"
         | "trust.zenith-review" | "trust.rules" | "trust.report" | "trust.ledger"
         | "trust.verify" | "trust.decide" => dispatch_trust_method(req.method.trim(), p, state_dir),
+        "doctor" => {
+            let root = param_root(p);
+            let rep = crate::workspace_doctor(&root, state_dir, cache_dir, use_cache)
+                .map_err(|e| ("DOCTOR_ERROR".to_string(), e))?;
+            Ok(json!({ "report": rep, "text": format_workspace_doctor_text(&rep) }))
+        }
         "shutdown" => Ok(json!({ "shutdown": true })),
         "explain" => {
             let code = param_str(p, &["code", "query"]).ok_or_else(|| {
@@ -688,7 +664,7 @@ pub fn dispatch_request(req: &ProtocolRequest) -> ProtocolResponse {
     }
     match catch_unwind(AssertUnwindSafe(|| dispatch_inner(req))) {
         Ok(Ok(val)) => ProtocolResponse::ok(id, val),
-        Ok(Err((code, msg))) => ProtocolResponse::err(id, code, msg),
+        Ok(Err((code, msg))) => ProtocolResponse::err(id, code, DeterministicSecretRedactor::redact(&msg)),
         Err(_) => ProtocolResponse::err(
             id,
             "INTERNAL_PANIC",

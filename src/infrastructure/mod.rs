@@ -12,6 +12,7 @@ pub mod hygiene_surgical;
 pub mod hygiene_sweeper;
 pub mod project_discovery;
 pub mod skill_deployer;
+pub mod state_io;
 pub mod sweep_store;
 pub mod trust_store;
 pub mod visual_archive;

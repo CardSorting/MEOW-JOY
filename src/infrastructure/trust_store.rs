@@ -9,6 +9,9 @@
 
 use crate::domain::interfaces::{ITrustScanner, ITrustStore};
 use crate::domain::trust_models::{AssetInventoryEntry, TrustLedger, TrustWorkspaceSnapshot};
+use crate::infrastructure::state_io::{
+    default_state_subdir, locked_read_json, locked_write_json, write_bytes_atomic,
+};
 use crate::plumbing::path_utils::{matches_glob_pattern, normalize_slashes};
 use crate::plumbing::rot_healer::blake3_hex;
 use crate::plumbing::security_scanner::{
@@ -19,16 +22,14 @@ use crate::plumbing::trust_manifests::{
     extract_inline_suppressions, parse_codeowners, resolve_codeowner,
     scan_manifest_and_ci_security, CodeOwnerRule, InlineSuppression,
 };
-use fs2::FileExt;
 use ignore::WalkBuilder;
 use rayon::prelude::*;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_TRUST_FILE_BYTES: u64 = 2 * 1024 * 1024;
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const EXCLUDED_DIRS: &[&str] = &[
     ".git", "target", "node_modules", "dist", "build", ".next", ".nuxt",
@@ -334,7 +335,7 @@ pub struct FsTrustStore {
 impl FsTrustStore {
     pub fn new(state_dir: Option<PathBuf>) -> Self {
         Self {
-            state_root: state_dir.unwrap_or_else(default_external_trust_dir),
+            state_root: state_dir.unwrap_or_else(|| default_state_subdir("trust")),
         }
     }
 
@@ -345,82 +346,21 @@ impl FsTrustStore {
         let repo_key = blake3_hex(canonical.as_bytes());
         self.state_root.join(format!("repo-{}", &repo_key[..16]))
     }
-
-    fn acquire_lock(&self, dir: &Path, exclusive: bool) -> Result<fs::File, String> {
-        fs::create_dir_all(dir)
-            .map_err(|e| format!("Failed to create trust ledger dir {dir:?}: {e}"))?;
-        let lock_file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(dir.join("ledger.lock"))
-            .map_err(|e| format!("Failed to open trust ledger lock: {e}"))?;
-        if exclusive {
-            FileExt::lock_exclusive(&lock_file)
-                .map_err(|e| format!("Failed to acquire exclusive ledger lock: {e}"))?;
-        } else {
-            FileExt::lock_shared(&lock_file)
-                .map_err(|e| format!("Failed to acquire shared ledger lock: {e}"))?;
-        }
-        Ok(lock_file)
-    }
 }
 
 impl ITrustStore for FsTrustStore {
     fn load_ledger(&self, root_dir: &str) -> Result<Option<TrustLedger>, String> {
         let dir = self.repo_dir(root_dir);
-        let path = dir.join("ledger.json");
-        if !path.exists() {
-            return Ok(None);
-        }
-        let _lock = self.acquire_lock(&dir, false)?;
-        let raw = fs::read_to_string(&path)
-            .map_err(|e| format!("Failed to read trust ledger {path:?}: {e}"))?;
-        let parsed = serde_json::from_str::<TrustLedger>(&raw)
-            .map_err(|e| format!("Corrupt trust ledger JSON {path:?}: {e}"))?;
-        Ok(Some(parsed))
+        locked_read_json(&dir.join("ledger.json"), &dir.join("ledger.lock"))
     }
 
     fn save_ledger(&self, root_dir: &str, ledger: &TrustLedger) -> Result<(), String> {
         let dir = self.repo_dir(root_dir);
-        let _lock = self.acquire_lock(&dir, true)?;
-        let target = dir.join("ledger.json");
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = dir.join(format!("ledger.json.tmp.{}.{}", std::process::id(), seq));
-        let encoded = serde_json::to_string_pretty(ledger)
-            .map_err(|e| format!("Failed to serialize trust ledger: {e}"))?;
-        fs::write(&tmp, encoded)
-            .map_err(|e| format!("Failed to write temp trust ledger: {e}"))?;
-        fs::rename(&tmp, &target)
-            .map_err(|e| format!("Failed to persist trust ledger atomically: {e}"))?;
-        Ok(())
+        locked_write_json(&dir.join("ledger.json"), &dir.join("ledger.lock"), ledger)
     }
-}
-
-fn default_external_trust_dir() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_STATE_HOME") {
-        if !xdg.trim().is_empty() {
-            return PathBuf::from(xdg).join("meow-joy").join("trust");
-        }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".local").join("state").join("meow-joy").join("trust");
-    }
-    std::env::temp_dir().join("meow-joy-trust-state")
 }
 
 /// Atomically writes a rendered Markdown trust report to disk.
 pub fn write_trust_report_atomic(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create report dir {parent:?}: {e}"))?;
-        }
-    }
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), seq));
-    fs::write(&tmp, content).map_err(|e| format!("Failed to write temp report {tmp:?}: {e}"))?;
-    fs::rename(&tmp, path).map_err(|e| format!("Failed to persist report {path:?}: {e}"))?;
-    Ok(())
+    write_bytes_atomic(path, content.as_bytes())
 }

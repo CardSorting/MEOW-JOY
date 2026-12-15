@@ -24,6 +24,9 @@ cargo install --path .
 ## CLI Usage (Against Any External Repository)
 
 ```bash
+# Unified 5-pillar workspace diagnostic (Architecture/Rot, Security/Trust, Docs, Hygiene, Agent Skills)
+meow-joy doctor /path/to/any-repo
+
 # Full architectural + Repo Rot audit with zero-rot blocking Zenith theme
 meow-joy check /path/to/any-repo --rot --doctor --theme zenith
 

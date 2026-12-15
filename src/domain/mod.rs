@@ -8,6 +8,7 @@ pub mod arch_intelligence;
 pub mod arch_models;
 pub mod arch_remediation;
 pub mod arch_responsibility;
+pub mod doctor_models;
 pub mod docs_rules;
 pub mod graph_metrics;
 pub mod hygiene_models;

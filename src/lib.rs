@@ -24,6 +24,10 @@ use crate::domain::arch_models::{
     ArchitecturalBaseline, BaselineDiff, EntityExplainAnswer, RemediationDecision,
     RemediationProposal,
 };
+use crate::domain::doctor_models::{
+    build_arch_pillar, build_docs_pillar, build_hygiene_pillar, build_skills_pillar,
+    build_trust_pillar, synthesize_doctor_report, WorkspaceDoctorReport,
+};
 use crate::domain::docs_rules::DocsCheckReport;
 use crate::domain::hygiene_models::{
     HygieneSchedulePolicy, HygieneSweepMode, HygieneSweepReport,
@@ -548,6 +552,42 @@ pub fn trust_decide(
 /// Writes a rendered trust assurance report to disk atomically (creating parent directories if needed).
 pub fn trust_write_report_file(path: &Path, content: &str) -> Result<(), String> {
     crate::infrastructure::trust_store::write_trust_report_atomic(path, content)
+}
+
+/// Runs the unified 5-pillar `meow-joy doctor` workspace diagnostic (Architecture/Rot,
+/// Security/Trust, Docs Sovereignty, Build Hygiene, and Agent Skill Readiness).
+pub fn workspace_doctor(
+    root_dir: &str,
+    state_dir: Option<PathBuf>,
+    cache_dir: Option<PathBuf>,
+    use_cache: bool,
+) -> Result<WorkspaceDoctorReport, String> {
+    let started = std::time::Instant::now();
+    let root = Path::new(root_dir);
+    if !root.exists() || !root.is_dir() {
+        return Err(format!("Target directory does not exist or is not a directory: {root_dir}"));
+    }
+
+    let audit_opts = AuditOptions {
+        theme: Some(crate::domain::models::Theme::Zenith),
+        use_cache,
+        ..AuditOptions::default()
+    };
+    let policy = HygieneSchedulePolicy::default();
+    let missing_skills: Vec<&str> = ["trust-integrity", "dogfood-qa", "visual-docs"]
+        .into_iter()
+        .filter(|s| !root.join(".agents").join("skills").join(s).join("SKILL.md").exists())
+        .collect();
+
+    let pillars = vec![
+        build_arch_pillar(root_dir, audit_project_with_cache(root_dir, &audit_opts, cache_dir)),
+        build_trust_pillar(root_dir, trust_zenith_review(root_dir, state_dir.clone())),
+        build_docs_pillar(root_dir, docs_check(root_dir, None)),
+        build_hygiene_pillar(root_dir, hygiene_audit(root_dir, &policy, state_dir)),
+        build_skills_pillar(root_dir, &missing_skills),
+    ];
+    let duration_ms = (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+    Ok(synthesize_doctor_report(root_dir.to_string(), pillars, duration_ms))
 }
 
 /// Cryptographically verifies all sealed doc/visual archive bundles (`SEAL.json`, BLAKE3, Merkle root, read-only seal).

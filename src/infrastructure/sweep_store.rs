@@ -4,12 +4,10 @@
 
 use crate::domain::interfaces::ISweepStore;
 use crate::domain::sweep_models::{SweepKnowledgeBase, SweepRollbackSnapshot};
+use crate::infrastructure::state_io::{default_state_subdir, locked_read_json, locked_write_json};
 use crate::plumbing::rot_healer::blake3_hex;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone)]
 pub struct FsSweepStore {
@@ -41,35 +39,20 @@ impl FsSweepStore {
     }
 
     fn atomic_write_json<T: serde::Serialize>(&self, target: &Path, value: &T) -> Result<(), String> {
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create sweep state dir {parent:?}: {e}"))?;
-        }
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = target.with_extension(format!("json.tmp.{}.{seq}", std::process::id()));
-        let raw = serde_json::to_string_pretty(value)
-            .map_err(|e| format!("Failed to serialize sweep state: {e}"))?;
-        fs::write(&tmp, raw).map_err(|e| format!("Failed to write temp sweep state: {e}"))?;
-        fs::rename(&tmp, target)
-            .map_err(|e| format!("Failed to atomically persist sweep state: {e}"))?;
-        Ok(())
+        locked_write_json(target, &self.state_root.join("sweep.lock"), value)
     }
 }
 
 impl ISweepStore for FsSweepStore {
     fn load_knowledge(&self, root_dir: &str) -> Result<SweepKnowledgeBase, String> {
         let path = self.knowledge_path(root_dir);
-        if !path.exists() {
-            return Ok(SweepKnowledgeBase {
+        Ok(locked_read_json(&path, &self.state_root.join("sweep.lock"))?.unwrap_or(
+            SweepKnowledgeBase {
                 root_dir: root_dir.to_string(),
                 decisions: Vec::new(),
                 snapshots: Vec::new(),
-            });
-        }
-        let raw = fs::read_to_string(&path)
-            .map_err(|e| format!("Failed to read sweep knowledge base: {e}"))?;
-        serde_json::from_str::<SweepKnowledgeBase>(&raw)
-            .map_err(|e| format!("Corrupted sweep knowledge base: {e}"))
+            },
+        ))
     }
 
     fn save_knowledge(&self, root_dir: &str, kb: &SweepKnowledgeBase) -> Result<(), String> {
@@ -84,14 +67,7 @@ impl ISweepStore for FsSweepStore {
 
     fn load_snapshot(&self, snapshot_id: &str) -> Result<Option<SweepRollbackSnapshot>, String> {
         let path = self.snapshot_path(snapshot_id)?;
-        if !path.exists() {
-            return Ok(None);
-        }
-        let raw = fs::read_to_string(&path)
-            .map_err(|e| format!("Failed to read rollback snapshot `{snapshot_id}`: {e}"))?;
-        let parsed = serde_json::from_str::<SweepRollbackSnapshot>(&raw)
-            .map_err(|e| format!("Corrupted rollback snapshot `{snapshot_id}`: {e}"))?;
-        Ok(Some(parsed))
+        locked_read_json(&path, &self.state_root.join("sweep.lock"))
     }
 
     fn discover_ci_workflows(&self, root_dir: &str) -> Vec<(String, String)> {
@@ -119,19 +95,7 @@ fn sanitize_id(raw: &str) -> Result<String, String> {
 }
 
 pub fn default_external_sweep_dir() -> PathBuf {
-    if let Ok(env_dir) = std::env::var("MEOW_JOY_STATE_DIR") {
-        if !env_dir.trim().is_empty() {
-            return PathBuf::from(env_dir).join("sweep");
-        }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home)
-            .join(".local")
-            .join("state")
-            .join("meow-joy")
-            .join("sweep");
-    }
-    std::env::temp_dir().join("meow-joy-sweep")
+    default_state_subdir("sweep")
 }
 
 /// Discovers CI workflow files (e.g. `.github/workflows/*.yml`, `.gitlab-ci.yml`) and their contents

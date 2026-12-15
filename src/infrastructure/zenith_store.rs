@@ -2,11 +2,9 @@
 //! Atomic JSON persistence for Zenith convergence sessions stored outside target repositories.
 
 use crate::domain::interfaces::{IZenithStore, ZenithSession};
+use crate::infrastructure::state_io::{default_state_subdir, locked_read_json, locked_write_json};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone)]
 pub struct FsZenithStore {
@@ -30,28 +28,12 @@ impl FsZenithStore {
 impl IZenithStore for FsZenithStore {
     fn load_session(&self, session_id: &str) -> Result<Option<ZenithSession>, String> {
         let path = self.session_file(session_id)?;
-        if !path.exists() {
-            return Ok(None);
-        }
-        let raw = fs::read_to_string(&path)
-            .map_err(|e| format!("Failed to read zenith session `{session_id}`: {e}"))?;
-        let parsed = serde_json::from_str::<ZenithSession>(&raw)
-            .map_err(|e| format!("Corrupted zenith session `{session_id}`: {e}"))?;
-        Ok(Some(parsed))
+        locked_read_json(&path, &self.state_root.join("zenith.lock"))
     }
 
     fn save_session(&self, session: &ZenithSession) -> Result<(), String> {
-        fs::create_dir_all(&self.state_root)
-            .map_err(|e| format!("Failed to create state dir {:?}: {e}", self.state_root))?;
         let path = self.session_file(&session.id)?;
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = path.with_extension(format!("json.tmp.{}.{seq}", std::process::id()));
-        let json = serde_json::to_string_pretty(session)
-            .map_err(|e| format!("Failed to serialize zenith session: {e}"))?;
-        fs::write(&tmp, json).map_err(|e| format!("Failed to write temp zenith session: {e}"))?;
-        fs::rename(&tmp, &path)
-            .map_err(|e| format!("Failed to persist zenith session atomically: {e}"))?;
-        Ok(())
+        locked_write_json(&path, &self.state_root.join("zenith.lock"), session)
     }
 
     fn list_sessions(&self) -> Result<Vec<ZenithSession>, String> {
@@ -92,19 +74,7 @@ fn sanitize_session_id(raw: &str) -> Result<String, String> {
 }
 
 pub fn default_external_state_dir() -> PathBuf {
-    if let Ok(env_dir) = std::env::var("MEOW_JOY_STATE_DIR") {
-        if !env_dir.trim().is_empty() {
-            return PathBuf::from(env_dir).join("zenith");
-        }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home)
-            .join(".local")
-            .join("state")
-            .join("meow-joy")
-            .join("zenith");
-    }
-    std::env::temp_dir().join("meow-joy-zenith")
+    default_state_subdir("zenith")
 }
 
 #[cfg(test)]

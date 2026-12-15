@@ -240,12 +240,18 @@ impl IWorkspaceScanner for FsWorkspaceScanner {
     }
 
     fn read_file(&self, root_dir: &str, relative_path: &str) -> Result<String, String> {
-        let abs = Path::new(root_dir).join(relative_path);
+        let abs = crate::infrastructure::workspace_fs::resolve_and_verify_workspace_path(
+            Path::new(root_dir),
+            relative_path,
+        )?;
         fs::read_to_string(&abs).map_err(|e| format!("Failed to read {relative_path}: {e}"))
     }
 
     fn write_file(&self, root_dir: &str, relative_path: &str, content: &str) -> Result<(), String> {
-        let abs = Path::new(root_dir).join(relative_path);
+        let abs = crate::infrastructure::workspace_fs::resolve_and_verify_workspace_path(
+            Path::new(root_dir),
+            relative_path,
+        )?;
         crate::infrastructure::workspace_fs::atomic_write_file_raw(&abs, content.as_bytes())
             .map_err(|e| format!("Failed to atomically write {relative_path}: {e}"))?;
         evict_scanned_file_cache(&abs);

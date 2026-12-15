@@ -17,7 +17,8 @@ pub enum OutputFormat {
 #[command(
     name = "meow-joy",
     version,
-    about = "Standalone memory-safe Rust Joyzoning validator, Repo Rot forensic engine, and bounded Zenith convergence CLI"
+    about = "Standalone memory-safe Rust Joyzoning validator, TRUST & INTEGRITY security auditor, Repo Rot forensic engine, and bounded Zenith CLI",
+    after_help = "QUICK WORKFLOWS:\n  meow-joy doctor .                           Unified 5-pillar workspace diagnostic (arch, security, docs, hygiene, skills)\n  meow-joy check . --rot --theme zenith       Architectural & Repo Rot audit\n  meow-joy trust scan . --fail-on high --save Evidence-first security scan + tamper-evident ledger\n  meow-joy trust diff . --fail-on-new         PR gate: new/regressed findings & §42 reassessment triggers\n  meow-joy trust zenith-review .              Automated 8-point §43 closure gate\n  meow-joy trust deploy <repo> --scaffold     Deploy modular trust-integrity skill + templates to any repo"
 )]
 pub struct Cli {
     /// Custom external cache directory (default: ~/.cache/meow-joy; never pollutes target repos)
@@ -187,6 +188,21 @@ pub enum Commands {
         #[command(subcommand)]
         action: TrustCommand,
     },
+
+    /// Unified 5-pillar workspace diagnostic (Architecture/Rot, Security/Trust, Docs, Build Hygiene, Agent Skills)
+    Doctor {
+        /// Target repository directory
+        #[arg(default_value = ".")]
+        target: String,
+
+        /// Exit non-zero on WARN pillars in addition to FAIL pillars
+        #[arg(long, default_value_t = false)]
+        strict: bool,
+
+        /// Output JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -232,41 +248,29 @@ pub enum TrustCommand {
 
     /// Compare current workspace against persisted external ledger (new/resolved/regressed & §42 triggers)
     Diff {
-        /// Target repository directory
         #[arg(default_value = ".")]
         target: String,
-
-        /// Commission mode for comparison
         #[arg(long, default_value = "full-audit")]
         mode: String,
-
         /// Exit code 1 if new or regressed findings exist (ideal for PR gates)
         #[arg(long, default_value_t = false)]
         fail_on_new: bool,
-
-        /// Output JSON
         #[arg(long, default_value_t = false)]
         json: bool,
     },
 
     /// Run automated 8-point §43 Zenith Review closure gate (ledger integrity, owners, SoD, drift, suppressions)
     ZenithReview {
-        /// Target repository directory
         #[arg(default_value = ".")]
         target: String,
-
-        /// Output JSON
         #[arg(long, default_value_t = false)]
         json: bool,
     },
 
     /// List registered SEC-xxx security rules, categories, doctrines, and remediations
     Rules {
-        /// Optional category filter substring (e.g. supply_chain, secret_exposure, agentic)
         #[arg(long)]
         category: Option<String>,
-
-        /// Output JSON
         #[arg(long, default_value_t = false)]
         json: bool,
     },

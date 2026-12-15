@@ -8,53 +8,56 @@ use crate::ui::formatters::{
     format_archive_verify_text, format_visual_plan_text, format_visual_render_text,
     format_visual_sweep_text,
 };
+use crate::ui::trust_formatters::format_skill_deploy_text;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 pub fn handle_skills_command(action: SkillsCommand) -> ExitCode {
     match action {
-        SkillsCommand::List { json } => {
-            let skills = crate::skills_list();
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&skills).unwrap_or_else(|_| "[]".into())
-                );
-            } else {
-                for s in &skills {
-                    println!("{} ({}) — {}", s.name, s.version, s.summary);
+        SkillsCommand::List { json } => run_skills_list(json),
+        SkillsCommand::Show { name, references, json } => run_skills_show(&name, references, json),
+        SkillsCommand::Deploy { name, target, scaffold, force, json } => {
+            match crate::skills_deploy(&target, &[name], scaffold, force) {
+                Ok(rep) => {
+                    emit_output(&rep, json, format_skill_deploy_text);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("[meow-joy] error: {e}");
+                    ExitCode::from(2)
                 }
             }
-            ExitCode::SUCCESS
         }
-        SkillsCommand::Show {
-            name,
-            references,
-            json,
-        } => match crate::skill_get(&name, references) {
-            Some(doc) => {
-                if json {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".into())
-                    );
-                } else {
-                    print!("{}", doc.content);
-                    for r in &doc.references {
-                        println!("\n---\n# Reference: {}\n\n{}", r.name, r.content);
-                    }
-                }
-                ExitCode::SUCCESS
-            }
-            None => {
-                eprintln!(
-                    "[meow-joy] error: unknown skill `{name}` (available: visual-docs, dogfood-qa)"
-                );
-                ExitCode::from(2)
-            }
-        },
     }
+}
+
+fn run_skills_list(json: bool) -> ExitCode {
+    let skills = crate::skills_list();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&skills).unwrap_or_else(|_| "[]".into()));
+    } else {
+        for s in &skills {
+            println!("{} ({}) — {}", s.name, s.version, s.summary);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_skills_show(name: &str, references: bool, json: bool) -> ExitCode {
+    let Some(doc) = crate::skill_get(name, references) else {
+        eprintln!("[meow-joy] error: unknown skill `{name}` (available: trust-integrity, visual-docs, dogfood-qa)");
+        return ExitCode::from(2);
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".into()));
+    } else {
+        print!("{}", doc.content);
+        for r in &doc.references {
+            println!("\n---\n# Reference: {}\n\n{}", r.name, r.content);
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 pub fn handle_visual_command(action: VisualCommand) -> ExitCode {

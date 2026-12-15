@@ -10,6 +10,9 @@ pub use crate::domain::protocol_models::{
 
 use crate::domain::hygiene_models::{HygieneSchedulePolicy, HygieneSweepMode};
 use crate::domain::models::{AuditOptions, Theme, ZenithPolicy};
+use crate::domain::trust_models::{
+    FindingDisposition, ReportAudience, TrustMode, VerificationLevel,
+};
 use crate::domain::visual_docs::{VisualPlateSpec, VisualTheme};
 use crate::ui::arch_formatters::{
     format_arch_baseline_text, format_arch_diff_text, format_arch_explain_text,
@@ -19,6 +22,10 @@ use crate::ui::formatters::{
     format_archive_verify_text, format_compact_report, format_docs_check_report,
     format_doctor_report, format_heal_report, format_rot_report, format_sweep_compact,
     format_visual_plan_text, format_visual_render_text, format_visual_sweep_text,
+};
+use crate::ui::trust_formatters::{
+    format_skill_deploy_text, format_trust_ledger_text, format_trust_report_markdown,
+    format_trust_scan_compact,
 };
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
@@ -39,6 +46,13 @@ pub const SUPPORTED_METHODS: &[&str] = &[
     "visual.verify-archive",
     "skills.list",
     "skills.get",
+    "skills.deploy",
+    "trust.scan",
+    "trust.report",
+    "trust.ledger",
+    "trust.verify",
+    "trust.decide",
+    "trust.deploy",
     "heal",
     "explain",
     "arch.baseline",
@@ -119,6 +133,125 @@ fn param_pathbuf(params: &Value, key: &str) -> Option<PathBuf> {
     param_str(params, &[key]).map(PathBuf::from)
 }
 
+fn dispatch_zenith_method(
+    method: &str,
+    p: &Value,
+    state_dir: Option<PathBuf>,
+    cache_dir: Option<PathBuf>,
+    use_cache: bool,
+) -> Result<Value, (String, String)> {
+    match method {
+        "zenith.start" => {
+            let root = param_root(p);
+            let id = param_str(p, &["id"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'id' for zenith.start".to_string()))?;
+            let mut policy = ZenithPolicy::default();
+            if let Some(mp) = p.get("maxPasses").and_then(Value::as_u64) { policy.max_passes = (mp as usize).clamp(1, 8); }
+            if let Some(mg) = p.get("minGravity").and_then(Value::as_f64) { policy.min_gravity = mg; }
+            if let Some(deep) = p.get("deep").and_then(Value::as_bool) { policy.deep = deep; }
+            let sess = crate::zenith_start(id, &root, policy, state_dir, cache_dir, use_cache)
+                .map_err(|e| ("ZENITH_ERROR".to_string(), e))?;
+            Ok(json!({ "session": sess }))
+        }
+        "zenith.observe" => {
+            let id = param_str(p, &["id"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'id' for zenith.observe".to_string()))?;
+            let target = param_str(p, &["rootDir", "target"]);
+            let tests_passed = p.get("testsPassed").and_then(Value::as_bool);
+            let summary = p.get("summary").and_then(Value::as_str).unwrap_or("").to_string();
+            let (sess, obs) = crate::zenith_observe(id, target, tests_passed, summary, state_dir, cache_dir, use_cache)
+                .map_err(|e| ("ZENITH_ERROR".to_string(), e))?;
+            Ok(json!({ "session": sess, "observation": obs }))
+        }
+        "zenith.status" => {
+            let id = param_str(p, &["id"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'id' for zenith.status".to_string()))?;
+            let sess = crate::zenith_status(id, state_dir).map_err(|e| ("ZENITH_ERROR".to_string(), e))?;
+            Ok(json!({ "session": sess }))
+        }
+        "zenith.list" => {
+            let sessions = crate::zenith_list(state_dir).map_err(|e| ("ZENITH_ERROR".to_string(), e))?;
+            Ok(json!({ "count": sessions.len(), "sessions": sessions }))
+        }
+        _ => {
+            let id = param_str(p, &["id"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'id' for zenith.finish".to_string()))?;
+            let sess = crate::zenith_finish(id, state_dir).map_err(|e| ("ZENITH_ERROR".to_string(), e))?;
+            Ok(json!({ "session": sess }))
+        }
+    }
+}
+
+fn dispatch_trust_method(
+    method: &str,
+    p: &Value,
+    state_dir: Option<PathBuf>,
+) -> Result<Value, (String, String)> {
+    let root = param_root(p);
+    match method {
+        "skills.deploy" | "trust.deploy" => {
+            let def = if method == "trust.deploy" { "trust-integrity" } else { "all" };
+            let skills: Vec<String> = p
+                .get("skills")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                .filter(|v: &Vec<String>| !v.is_empty())
+                .unwrap_or_else(|| vec![param_str(p, &["name", "skill"]).unwrap_or(def).to_string()]);
+            let scaffold = p.get("scaffold").and_then(Value::as_bool).unwrap_or(false);
+            let force = p.get("force").and_then(Value::as_bool).unwrap_or(false);
+            let rep = crate::skills_deploy(&root, &skills, scaffold, force)
+                .map_err(|e| ("DEPLOY_ERROR".to_string(), e))?;
+            Ok(json!({ "report": rep, "text": format_skill_deploy_text(&rep) }))
+        }
+        "trust.scan" => {
+            let mode = TrustMode::from_str_name(param_str(p, &["mode"]).unwrap_or("full-audit"))
+                .ok_or_else(|| ("INVALID_PARAMS".to_string(), "Invalid trust mode".to_string()))?;
+            let scope = param_paths(p);
+            let save = p.get("save").and_then(Value::as_bool).unwrap_or(false);
+            let rep = crate::trust_scan(&root, mode, &scope, save, param_str(p, &["id", "engagementId"]), state_dir)
+                .map_err(|e| ("TRUST_ERROR".to_string(), e))?;
+            Ok(json!({ "report": rep, "text": format_trust_scan_compact(&rep) }))
+        }
+        "trust.report" => {
+            let audience = ReportAudience::from_str_name(param_str(p, &["audience"]).unwrap_or("engineering"))
+                .ok_or_else(|| ("INVALID_PARAMS".to_string(), "Invalid report audience".to_string()))?;
+            let mode = TrustMode::from_str_name(param_str(p, &["mode"]).unwrap_or("full-audit"))
+                .ok_or_else(|| ("INVALID_PARAMS".to_string(), "Invalid trust mode".to_string()))?;
+            let rep = crate::trust_scan(&root, mode, &[], false, None, state_dir.clone())
+                .map_err(|e| ("TRUST_ERROR".to_string(), e))?;
+            let ledger = crate::trust_ledger(&root, state_dir).ok().flatten();
+            let markdown = format_trust_report_markdown(&rep, ledger.as_ref(), audience);
+            Ok(json!({ "audience": audience, "assuranceStatus": rep.assurance_status, "markdown": markdown, "text": markdown }))
+        }
+        "trust.ledger" => {
+            let ledger = crate::trust_ledger(&root, state_dir).map_err(|e| ("TRUST_ERROR".to_string(), e))?;
+            let text = ledger.as_ref().map(format_trust_ledger_text).unwrap_or_default();
+            Ok(json!({ "ledger": ledger, "text": text }))
+        }
+        "trust.verify" => {
+            let finding = param_str(p, &["finding", "findingId"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'finding'".to_string()))?;
+            let level = p.get("level").and_then(Value::as_u64).and_then(|v| VerificationLevel::from_u8(v as u8))
+                .ok_or_else(|| ("INVALID_PARAMS".to_string(), "Invalid 'level' (0..=5)".to_string()))?;
+            let verifier = param_str(p, &["verifier"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'verifier'".to_string()))?;
+            let disp = FindingDisposition::from_str_name(param_str(p, &["disposition"]).unwrap_or("verified"))
+                .ok_or_else(|| ("INVALID_PARAMS".to_string(), "Invalid 'disposition'".to_string()))?;
+            let rec = crate::trust_verify(
+                &root, finding, level, verifier, param_str(p, &["implementer"]),
+                p.get("reproduced").and_then(Value::as_bool).unwrap_or(false),
+                param_str(p, &["evidence"]).unwrap_or(""),
+                param_str(p, &["regressionTest"]).map(String::from), disp, state_dir,
+            ).map_err(|e| ("TRUST_ERROR".to_string(), e))?;
+            Ok(json!({ "verification": rec }))
+        }
+        _ => {
+            let id = param_str(p, &["id", "decisionId"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'id'".to_string()))?;
+            let finding = param_str(p, &["finding", "findingId"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'finding'".to_string()))?;
+            let action = param_str(p, &["action"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'action'".to_string()))?;
+            let owner = param_str(p, &["owner"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'owner'".to_string()))?;
+            let rationale = param_str(p, &["rationale"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'rationale'".to_string()))?;
+            let rec = crate::trust_decide(&root, id, finding, action, owner, rationale, Vec::new(), "", "", state_dir)
+                .map_err(|e| ("TRUST_ERROR".to_string(), e))?;
+            Ok(json!({ "decision": rec }))
+        }
+    }
+}
+
 fn dispatch_inner(req: &ProtocolRequest) -> Result<Value, (String, String)> {
     let p = &req.params;
     let use_cache = p.get("useCache").and_then(Value::as_bool).unwrap_or(true);
@@ -173,12 +306,19 @@ fn dispatch_inner(req: &ProtocolRequest) -> Result<Value, (String, String)> {
             let doc = crate::skill_get(name, include_refs).ok_or_else(|| {
                 (
                     "UNKNOWN_SKILL".to_string(),
-                    format!("Unknown MEOW-JOY skill '{name}' (available: visual-docs, dogfood-qa)"),
+                    format!("Unknown MEOW-JOY skill '{name}' (available: trust-integrity, visual-docs, dogfood-qa)"),
                 )
             })?;
             let text = doc.content.clone();
             Ok(json!({ "skill": doc, "text": text }))
         }
+        "skills.deploy"
+        | "trust.deploy"
+        | "trust.scan"
+        | "trust.report"
+        | "trust.ledger"
+        | "trust.verify"
+        | "trust.decide" => dispatch_trust_method(req.method.trim(), p, state_dir),
         "shutdown" => Ok(json!({ "shutdown": true })),
         "explain" => {
             let code = param_str(p, &["code", "query"]).ok_or_else(|| {
@@ -506,69 +646,11 @@ fn dispatch_inner(req: &ProtocolRequest) -> Result<Value, (String, String)> {
             crate::hygiene_status(&root, &policy, state_dir)
                 .map_err(|e| ("HYGIENE_ERROR".to_string(), e))
         }
-        "zenith.start" => {
-            let root = param_root(p);
-            let id = param_str(p, &["id"]).ok_or_else(|| {
-                ("INVALID_PARAMS".to_string(), "Missing 'id' for zenith.start".to_string())
-            })?;
-            let mut policy = ZenithPolicy::default();
-            if let Some(mp) = p.get("maxPasses").and_then(Value::as_u64) {
-                policy.max_passes = (mp as usize).clamp(1, 8);
-            }
-            if let Some(mg) = p.get("minGravity").and_then(Value::as_f64) {
-                policy.min_gravity = mg;
-            }
-            if let Some(deep) = p.get("deep").and_then(Value::as_bool) {
-                policy.deep = deep;
-            }
-            let sess = crate::zenith_start(id, &root, policy, state_dir, cache_dir, use_cache)
-                .map_err(|e| ("ZENITH_ERROR".to_string(), e))?;
-            Ok(json!({ "session": sess }))
-        }
-        "zenith.observe" => {
-            let id = param_str(p, &["id"]).ok_or_else(|| {
-                ("INVALID_PARAMS".to_string(), "Missing 'id' for zenith.observe".to_string())
-            })?;
-            let target = param_str(p, &["rootDir", "target"]);
-            let tests_passed = p.get("testsPassed").and_then(Value::as_bool);
-            let summary = p
-                .get("summary")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let (sess, obs) = crate::zenith_observe(
-                id,
-                target,
-                tests_passed,
-                summary,
-                state_dir,
-                cache_dir,
-                use_cache,
-            )
-            .map_err(|e| ("ZENITH_ERROR".to_string(), e))?;
-            Ok(json!({ "session": sess, "observation": obs }))
-        }
-        "zenith.status" => {
-            let id = param_str(p, &["id"]).ok_or_else(|| {
-                ("INVALID_PARAMS".to_string(), "Missing 'id' for zenith.status".to_string())
-            })?;
-            let sess = crate::zenith_status(id, state_dir)
-                .map_err(|e| ("ZENITH_ERROR".to_string(), e))?;
-            Ok(json!({ "session": sess }))
-        }
-        "zenith.list" => {
-            let sessions =
-                crate::zenith_list(state_dir).map_err(|e| ("ZENITH_ERROR".to_string(), e))?;
-            Ok(json!({ "count": sessions.len(), "sessions": sessions }))
-        }
-        "zenith.finish" => {
-            let id = param_str(p, &["id"]).ok_or_else(|| {
-                ("INVALID_PARAMS".to_string(), "Missing 'id' for zenith.finish".to_string())
-            })?;
-            let sess = crate::zenith_finish(id, state_dir)
-                .map_err(|e| ("ZENITH_ERROR".to_string(), e))?;
-            Ok(json!({ "session": sess }))
-        }
+        "zenith.start"
+        | "zenith.observe"
+        | "zenith.status"
+        | "zenith.list"
+        | "zenith.finish" => dispatch_zenith_method(req.method.trim(), p, state_dir, cache_dir, use_cache),
         other => Err((
             "UNKNOWN_METHOD".to_string(),
             format!("Unsupported meow-joy/v1 method '{other}'"),

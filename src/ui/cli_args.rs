@@ -176,10 +176,197 @@ pub enum Commands {
         action: VisualCommand,
     },
 
-    /// List or inspect canonical MEOW-JOY agent skills bundled in this binary (`visual-docs`, `dogfood-qa`)
+    /// List, inspect, or deploy canonical MEOW-JOY agent skills (`trust-integrity`, `visual-docs`, `dogfood-qa`)
     Skills {
         #[command(subcommand)]
         action: SkillsCommand,
+    },
+
+    /// TRUST & INTEGRITY — Zenith Assurance Architecture security scanning, ledger, verification & skill deployment
+    Trust {
+        #[command(subcommand)]
+        action: TrustCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TrustCommand {
+    /// Run an evidence-first security, supply-chain, agentic & integrity scan against any repository
+    Scan {
+        /// Target repository directory
+        #[arg(default_value = ".")]
+        target: String,
+
+        /// Operational commission mode: full-audit | red-team | harden | deep-review | verify | workspace-hygiene | supply-chain | resilience | trust-report | continuous-assurance
+        #[arg(long, default_value = "full-audit")]
+        mode: String,
+
+        /// Optional comma-separated relative path prefixes to restrict assessment scope
+        #[arg(long)]
+        scope: Option<String>,
+
+        /// Persist/merge findings into external TrustLedger (~/.local/state/meow-joy/trust/)
+        #[arg(long, default_value_t = false)]
+        save: bool,
+
+        /// Optional custom engagement identifier
+        #[arg(long)]
+        id: Option<String>,
+
+        /// Output format: text | compact | json | sarif
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
+
+        /// Shorthand for --format json
+        #[arg(long, default_value_t = false)]
+        json: bool,
+
+        /// Render Engineering Engagement Record Markdown directly
+        #[arg(long, default_value_t = false)]
+        markdown: bool,
+    },
+
+    /// Emit structured Engineering Record (§38), Executive Report (§39), or Sanitized Public Report (§40)
+    Report {
+        /// Target repository directory
+        #[arg(default_value = ".")]
+        target: String,
+
+        /// Report audience: engineering | executive | public
+        #[arg(long, default_value = "engineering")]
+        audience: String,
+
+        /// Commission mode for underlying scan
+        #[arg(long, default_value = "full-audit")]
+        mode: String,
+
+        /// Optional file path to write the rendered Markdown report
+        #[arg(long)]
+        out: Option<PathBuf>,
+
+        /// Output JSON wrapper
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+
+    /// Inspect persisted findings, Evidence-Based Decision Records, and verification history (No Duplicate Work)
+    Ledger {
+        /// Target repository directory
+        #[arg(default_value = ".")]
+        target: String,
+
+        /// Output JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+
+    /// Record verification (Levels 0-5) with Separation-of-Duties enforcement (§20-§22)
+    Verify {
+        /// Target repository directory
+        #[arg(default_value = ".")]
+        target: String,
+
+        /// Stable finding identifier (e.g. TF-xxxxxxxxxxxx)
+        #[arg(long)]
+        finding: String,
+
+        /// Verification level (0=Unverified .. 4=Independent .. 5=Operational)
+        #[arg(long)]
+        level: u8,
+
+        /// Verifier identity (must differ from --implementer for Level 4+)
+        #[arg(long)]
+        verifier: String,
+
+        /// Optional implementer identity to enforce §20 separation of duties
+        #[arg(long)]
+        implementer: Option<String>,
+
+        /// Confirm defect was behaviorally reproduced before fix (required for Level 3+)
+        #[arg(long, default_value_t = false)]
+        reproduced: bool,
+
+        /// Concrete evidence summary supporting verification
+        #[arg(long)]
+        evidence: String,
+
+        /// Optional regression test reference protecting against recurrence
+        #[arg(long)]
+        regression_test: Option<String>,
+
+        /// Resulting disposition: open | in-investigation | remediated | verified | accepted-risk | false-positive | contradicted
+        #[arg(long, default_value = "verified")]
+        disposition: String,
+
+        /// Output JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+
+    /// Record an Evidence-Based Decision Record (EBDR §7) bound to the workspace Merkle root
+    Decide {
+        /// Target repository directory
+        #[arg(default_value = ".")]
+        target: String,
+
+        /// Decision identifier (e.g. DEC-001)
+        #[arg(long)]
+        id: String,
+
+        /// Finding identifier (e.g. TF-xxxxxxxxxxxx)
+        #[arg(long)]
+        finding: String,
+
+        /// Chosen action: remediate | isolate | configure | monitor | accept-risk | defer | remove
+        #[arg(long)]
+        action: String,
+
+        /// Named owner accountable for this decision
+        #[arg(long)]
+        owner: String,
+
+        /// Evidence-backed rationale
+        #[arg(long)]
+        rationale: String,
+
+        /// Rejected alternative(s) (repeatable)
+        #[arg(long = "rejected")]
+        rejected: Vec<String>,
+
+        /// Required validation criteria
+        #[arg(long, default_value = "")]
+        validation: String,
+
+        /// Conditions triggering reassessment
+        #[arg(long, default_value = "")]
+        review: String,
+
+        /// Output JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+
+    /// Deploy the modular `trust-integrity` skill (+ optional engagement scaffolds & CI snippet) into any repository
+    Deploy {
+        /// Target repository directory
+        #[arg(default_value = ".")]
+        target: String,
+
+        /// Skill(s) to deploy (default: trust-integrity; pass `all` for all MEOW-JOY skills)
+        #[arg(long = "skill")]
+        skills: Vec<String>,
+
+        /// Also scaffold engagement charter, delegation handoff template, and CI workflow snippet
+        #[arg(long, default_value_t = false)]
+        scaffold: bool,
+
+        /// Overwrite existing files if present (default preserves existing customizations)
+        #[arg(long, default_value_t = false)]
+        force: bool,
+
+        /// Output JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
 }
 
@@ -194,12 +381,34 @@ pub enum SkillsCommand {
 
     /// Print the full SKILL.md (and optional references) for a bundled skill
     Show {
-        /// Skill name (`visual-docs` or `dogfood-qa`)
+        /// Skill name (`trust-integrity`, `visual-docs`, or `dogfood-qa`)
         name: String,
 
         /// Include bundled reference guides
         #[arg(long, default_value_t = false)]
         references: bool,
+
+        /// Output JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+
+    /// Deploy one or all bundled MEOW-JOY skills into any target repository's `.agents/skills/`
+    Deploy {
+        /// Skill name (`trust-integrity`, `visual-docs`, `dogfood-qa`, or `all`)
+        name: String,
+
+        /// Target repository directory
+        #[arg(default_value = ".")]
+        target: String,
+
+        /// Also scaffold engagement templates (when deploying trust-integrity/all)
+        #[arg(long, default_value_t = false)]
+        scaffold: bool,
+
+        /// Overwrite existing files if present
+        #[arg(long, default_value_t = false)]
+        force: bool,
 
         /// Output JSON
         #[arg(long, default_value_t = false)]

@@ -45,9 +45,20 @@ meow-joy zenith observe z1 --tests-passed true --summary "Pruned dead imports an
 meow-joy zenith status z1
 meow-joy zenith finish z1
 
-# Explain any SPI-xxx code or ZENITH protocol
+# Explain any SPI-xxx, SEC-xxx, TRUST, or ZENITH protocol
 meow-joy explain SPI-115
-meow-joy explain ZENITH
+meow-joy explain TRUST
+meow-joy explain SEC-001
+
+# TRUST & INTEGRITY — Zenith Assurance security scanning, ledger, verification & skill deployment
+meow-joy trust scan /path/to/any-repo --mode full-audit --save
+meow-joy trust scan /path/to/any-repo --mode supply-chain --format sarif
+meow-joy trust ledger /path/to/any-repo
+meow-joy trust decide /path/to/any-repo --id DEC-001 --finding TF-xxxxxxxxxxxx --action remediate --owner sec-eng --rationale "Remove shell interpolation"
+meow-joy trust verify /path/to/any-repo --finding TF-xxxxxxxxxxxx --level 4 --verifier independent-rev --implementer dev-agent --reproduced --evidence "Reproduced pre-fix; regression test passes"
+meow-joy trust report /path/to/any-repo --audience executive
+meow-joy trust deploy /path/to/any-repo --scaffold
+meow-joy skills deploy all /path/to/any-repo
 ```
 
 ## Rust Library Usage (`Cargo.toml`)

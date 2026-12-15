@@ -18,6 +18,7 @@ use crate::core::refactor_healer::RefactorHealer;
 use crate::core::spider_check::run_spider_check;
 use crate::core::spider_engine::SpiderEngine;
 use crate::core::suite_sweeper::SuiteSweeper;
+use crate::core::trust_engine::TrustEngine;
 use crate::core::zenith_ledger::ZenithLedger;
 use crate::domain::arch_models::{
     ArchitecturalBaseline, BaselineDiff, EntityExplainAnswer, RemediationDecision,
@@ -27,7 +28,7 @@ use crate::domain::docs_rules::DocsCheckReport;
 use crate::domain::hygiene_models::{
     HygieneSchedulePolicy, HygieneSweepMode, HygieneSweepReport,
 };
-use crate::domain::interfaces::IWorkspaceHygieneSweeper;
+use crate::domain::interfaces::{ISkillDeployer, IWorkspaceHygieneSweeper};
 use crate::domain::joy_rules::RuleExplanation;
 use crate::domain::models::{
     AuditOptions, AuditReport, HealReport, SpiderCheckReport, ZenithObservation, ZenithPolicy,
@@ -37,6 +38,11 @@ use crate::domain::sweep_models::{
     CrossWorkspaceSweepReport, SweepApplyReport, SweepDecisionRecord, SweepKnowledgeBase,
     SweepRollbackReport,
 };
+use crate::domain::trust_models::{
+    EvidenceDecisionRecord, FindingDisposition, SkillDeployReport, TrustLedger, TrustMode,
+    TrustScanReport, VerificationLevel, VerificationRecord,
+};
+use crate::domain::trust_rules::SecurityRuleExplanation;
 use crate::domain::visual_docs::{
     ArchiveVerifyReport, VisualPlan, VisualPlateSpec, VisualRenderReport, VisualSweepReport,
     VisualTheme,
@@ -51,7 +57,9 @@ use crate::infrastructure::docs_scanner::{
 };
 use crate::infrastructure::fs_scanner::FsWorkspaceScanner;
 use crate::infrastructure::hygiene_sweeper::WorkspaceHygieneSweeper;
+use crate::infrastructure::skill_deployer::FsSkillDeployer;
 use crate::infrastructure::sweep_store::FsSweepStore;
+use crate::infrastructure::trust_store::{FsTrustScanner, FsTrustStore};
 use crate::infrastructure::visual_archive::{
     sweep_and_seal_visuals_and_docs, verify_visual_archive,
 };
@@ -439,6 +447,111 @@ pub fn skills_list() -> Vec<SkillSummary> {
 /// Retrieves a bundled canonical agent skill (optionally with its full reference documents).
 pub fn skill_get(name: &str, include_references: bool) -> Option<SkillDocument> {
     get_bundled_skill(name, include_references)
+}
+
+/// Deploys one or more bundled MEOW-JOY skills (and optional engagement scaffolds) into `target_dir`.
+pub fn skills_deploy(
+    target_dir: &str,
+    skill_names: &[String],
+    include_scaffold: bool,
+    force: bool,
+) -> Result<SkillDeployReport, String> {
+    FsSkillDeployer::new().deploy_skills(target_dir, skill_names, include_scaffold, force)
+}
+
+/// Returns structured rule metadata for a `SEC-xxx` security rule or `TRUST` Zenith doctrine.
+pub fn explain_security_rule(code: &str) -> Option<SecurityRuleExplanation> {
+    crate::domain::trust_rules::explain_security_rule(code)
+}
+
+/// Runs a TRUST & INTEGRITY — Zenith Edition evidence-first security & integrity scan against `root_dir`.
+pub fn trust_scan(
+    root_dir: &str,
+    mode: TrustMode,
+    scope_filter: &[String],
+    save_ledger: bool,
+    custom_engagement_id: Option<&str>,
+    state_dir: Option<PathBuf>,
+) -> Result<TrustScanReport, String> {
+    let scanner = FsTrustScanner::new();
+    let store = FsTrustStore::new(state_dir);
+    TrustEngine::new(&scanner, &store).scan(
+        root_dir,
+        mode,
+        scope_filter,
+        save_ledger,
+        custom_engagement_id,
+    )
+}
+
+/// Loads the persisted external TRUST & INTEGRITY engagement ledger for `root_dir`.
+pub fn trust_ledger(root_dir: &str, state_dir: Option<PathBuf>) -> Result<Option<TrustLedger>, String> {
+    let scanner = FsTrustScanner::new();
+    let store = FsTrustStore::new(state_dir);
+    TrustEngine::new(&scanner, &store).load_ledger(root_dir)
+}
+
+/// Records a verification entry (Levels 0-5) enforcing §20 Separation of Duties and §22 Assurance Arguments.
+#[allow(clippy::too_many_arguments)]
+pub fn trust_verify(
+    root_dir: &str,
+    finding_id: &str,
+    level: VerificationLevel,
+    verifier: &str,
+    implementer: Option<&str>,
+    reproduced_before_fix: bool,
+    evidence_summary: &str,
+    regression_test_ref: Option<String>,
+    disposition: FindingDisposition,
+    state_dir: Option<PathBuf>,
+) -> Result<VerificationRecord, String> {
+    let scanner = FsTrustScanner::new();
+    let store = FsTrustStore::new(state_dir);
+    TrustEngine::new(&scanner, &store).verify_finding(
+        root_dir,
+        finding_id,
+        level,
+        verifier,
+        implementer,
+        reproduced_before_fix,
+        evidence_summary,
+        regression_test_ref,
+        disposition,
+    )
+}
+
+/// Records an Evidence-Based Decision Record (EBDR §7) bound to the workspace Merkle root.
+#[allow(clippy::too_many_arguments)]
+pub fn trust_decide(
+    root_dir: &str,
+    decision_id: &str,
+    finding_id: &str,
+    chosen_action: &str,
+    owner: &str,
+    rationale: &str,
+    rejected_alternatives: Vec<String>,
+    validation_requirements: &str,
+    review_conditions: &str,
+    state_dir: Option<PathBuf>,
+) -> Result<EvidenceDecisionRecord, String> {
+    let scanner = FsTrustScanner::new();
+    let store = FsTrustStore::new(state_dir);
+    TrustEngine::new(&scanner, &store).record_decision(
+        root_dir,
+        decision_id,
+        finding_id,
+        chosen_action,
+        owner,
+        rationale,
+        rejected_alternatives,
+        validation_requirements,
+        review_conditions,
+    )
+}
+
+/// Writes a rendered trust assurance report to disk atomically (creating parent directories if needed).
+pub fn trust_write_report_file(path: &Path, content: &str) -> Result<(), String> {
+    crate::infrastructure::trust_store::write_trust_report_atomic(path, content)
 }
 
 /// Cryptographically verifies all sealed doc/visual archive bundles (`SEAL.json`, BLAKE3, Merkle root, read-only seal).

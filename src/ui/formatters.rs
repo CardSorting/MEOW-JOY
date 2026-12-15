@@ -243,10 +243,16 @@ pub fn format_heal_report(report: &HealReport) -> String {
 }
 
 pub fn format_explain_output(code: &str) -> Option<String> {
-    let info = explain_rule(code)?;
+    if let Some(info) = explain_rule(code) {
+        return Some(format!(
+            "{} — {}\n  SOP:         {}\n  Rationale:   {}\n  Remediation: {}\n",
+            info.code, info.title, info.sop, info.rationale, info.remediation
+        ));
+    }
+    let sec = crate::domain::trust_rules::explain_security_rule(code)?;
     Some(format!(
-        "{} — {}\n  SOP:         {}\n  Rationale:   {}\n  Remediation: {}\n",
-        info.code, info.title, info.sop, info.rationale, info.remediation
+        "{} — {}\n  Category:    {}\n  Doctrine:    {}\n  Remediation: {}\n",
+        sec.code, sec.title, sec.category, sec.doctrine, sec.remediation
     ))
 }
 

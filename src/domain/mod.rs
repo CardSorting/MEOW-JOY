@@ -18,5 +18,8 @@ pub mod protocol_models;
 pub mod rot_rules;
 pub mod sweep_models;
 pub mod sweep_rules;
+pub mod trust_assessment;
+pub mod trust_models;
+pub mod trust_rules;
 pub mod visual_docs;
 pub mod zenith_loop;

@@ -7,4 +7,7 @@ pub mod arch_formatters;
 pub mod cli_args;
 pub mod formatters;
 #[cfg(feature = "cli")]
+pub mod trust_cli;
+pub mod trust_formatters;
+#[cfg(feature = "cli")]
 pub mod visual_cli;

@@ -21,6 +21,7 @@ pub mod project_run_diagnostics;
 pub mod rot_healer;
 pub mod seatbelt_profile;
 pub mod secret_redactor;
+pub mod security_scanner;
 pub mod shell_guard;
 pub mod test_extractor;
 pub mod text_diff;

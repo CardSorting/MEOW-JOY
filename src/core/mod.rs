@@ -7,4 +7,5 @@ pub mod refactor_healer;
 pub mod spider_check;
 pub mod spider_engine;
 pub mod suite_sweeper;
+pub mod trust_engine;
 pub mod zenith_ledger;

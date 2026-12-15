@@ -9,6 +9,7 @@ pub use crate::domain::models::{
     ScannedFileEntry, ScannedWorkspace, StabilityConfig, ZenithSession,
 };
 pub use crate::domain::sweep_models::{SweepKnowledgeBase, SweepRollbackSnapshot};
+pub use crate::domain::trust_models::{SkillDeployReport, TrustLedger, TrustWorkspaceSnapshot};
 use crate::plumbing::code_types::FileAnalysis;
 
 /// Port for discovering, reading, hashing, and writing workspace files.
@@ -77,4 +78,26 @@ pub trait IArchBaselineStore: Send + Sync {
     fn list_baselines(&self, root_dir: &str) -> Result<Vec<String>, String>;
     fn record_decision(&self, root_dir: &str, decision: &RemediationDecision) -> Result<(), String>;
     fn load_decisions(&self, root_dir: &str) -> Result<Vec<RemediationDecision>, String>;
+}
+
+/// Port for universal repository discovery and raw static security/integrity scanning.
+pub trait ITrustScanner: Send + Sync {
+    fn scan_trust_workspace(&self, root_dir: &str) -> Result<TrustWorkspaceSnapshot, String>;
+}
+
+/// Port for persistent external TRUST & INTEGRITY engagement ledger storage (zero target-repo pollution).
+pub trait ITrustStore: Send + Sync {
+    fn load_ledger(&self, root_dir: &str) -> Result<Option<TrustLedger>, String>;
+    fn save_ledger(&self, root_dir: &str, ledger: &TrustLedger) -> Result<(), String>;
+}
+
+/// Port for deploying bundled MEOW-JOY agent skills and engagement scaffolds into any target repository.
+pub trait ISkillDeployer: Send + Sync {
+    fn deploy_skills(
+        &self,
+        target_dir: &str,
+        skill_names: &[String],
+        include_scaffold: bool,
+        force: bool,
+    ) -> Result<SkillDeployReport, String>;
 }

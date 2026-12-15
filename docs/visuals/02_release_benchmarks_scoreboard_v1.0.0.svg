@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img" aria-labelledby="title desc" data-plate-id="plate-02-release-benchmarks" data-visual-version="v1.0.0">
+  <title id="title">Release Binary Performance Scoreboard</title>
+  <desc id="desc">Warm incremental checks finish in 19.98 ms (1.90x speedup), full trust scans in 33.04 ms, and parallel 5-pillar doctor in 346.88 ms (1.61x speedup).</desc>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#162033" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="zenithGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <style>
+      .f-sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+      .f-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+  <rect width="1600" height="900" fill="#0B1220"/>
+  <rect width="1600" height="900" fill="url(#grid)" opacity="0.45"/>
+  <text x="64" y="88" class="f-sans" font-size="40" font-weight="800" fill="#F8FAFC">Release Binary Performance Scoreboard</text>
+  <text x="64" y="126" class="f-sans" font-size="20" font-weight="500" fill="#38BDF8">macOS-26.5.1-arm64 (10 CPUs) · rustc 1.88.0 · 98 files / 41,122 LOC / 278 edges</text>
+  <rect x="1220" y="50" width="316" height="76" rx="14" fill="#0A2E25" stroke="#10B981" stroke-width="2"/>
+  <text x="1378" y="84" text-anchor="middle" class="f-sans" font-size="24" font-weight="800" fill="#10B981">7.12 MB</text>
+  <text x="1378" y="108" text-anchor="middle" class="f-mono" font-size="14" fill="#94A3B8">LTO + strip release binary</text>
+  <circle cx="1140" cy="94" r="8" fill="#F43F5E"/>
+  <text x="1158" y="100" class="f-sans" font-size="16" font-weight="600" fill="#94A3B8">Cold / Sequenti…</text>
+  <circle cx="1290" cy="94" r="8" fill="#10B981"/>
+  <text x="1308" y="100" class="f-sans" font-size="16" font-weight="600" fill="#94A3B8">Zenith Optimized Release (m…</text>
+  <rect x="64" y="164" width="1068" height="642" rx="20" fill="#111B2E" stroke="#23324D" stroke-width="2"/>
+  <text x="1046" y="204" text-anchor="middle" class="f-mono" font-size="14" font-weight="700" fill="#94A3B8">SPEEDUP</text>
+  <line x1="88" y1="224" x2="1108" y2="224" stroke="#23324D" stroke-width="1" opacity="0.5"/>
+  <text x="336" y="278" text-anchor="end" class="f-mono" font-size="17" font-weight="600" fill="#F8FAFC">check --theme zenith (c…</text>
+  <rect x="358" y="242" width="32" height="24" rx="6" fill="#F43F5E"/>
+  <text x="402" y="260" class="f-mono" font-size="16" font-weight="700" fill="#F8FAFC">38.0 ms</text>
+  <rect x="358" y="274" width="17" height="24" rx="6" fill="url(#zenithGrad)"/>
+  <text x="387" y="292" class="f-mono" font-size="16" font-weight="700" fill="#10B981">19.98 ms</text>
+  <rect x="984" y="252" width="124" height="38" rx="19" fill="#0A2E25" stroke="#10B981" stroke-width="1.5"/>
+  <text x="1046" y="277" text-anchor="middle" class="f-mono" font-size="18" font-weight="800" fill="#10B981">1.90x</text>
+  <line x1="88" y1="318" x2="1108" y2="318" stroke="#23324D" stroke-width="1" opacity="0.5"/>
+  <text x="336" y="372" text-anchor="end" class="f-mono" font-size="17" font-weight="600" fill="#F8FAFC">doctor 5-pillar (seq vs…</text>
+  <rect x="358" y="336" width="480" height="24" rx="6" fill="#F43F5E"/>
+  <text x="850" y="354" class="f-mono" font-size="16" font-weight="700" fill="#F8FAFC">560.0 ms</text>
+  <rect x="358" y="368" width="297" height="24" rx="6" fill="url(#zenithGrad)"/>
+  <text x="667" y="386" class="f-mono" font-size="16" font-weight="700" fill="#10B981">346.88 ms</text>
+  <rect x="984" y="346" width="124" height="38" rx="19" fill="#0A2E25" stroke="#10B981" stroke-width="1.5"/>
+  <text x="1046" y="371" text-anchor="middle" class="f-mono" font-size="18" font-weight="800" fill="#10B981">1.61x</text>
+  <line x1="88" y1="412" x2="1108" y2="412" stroke="#23324D" stroke-width="1" opacity="0.5"/>
+  <text x="336" y="466" text-anchor="end" class="f-mono" font-size="17" font-weight="600" fill="#F8FAFC">trust scan full vs +sav…</text>
+  <rect x="358" y="430" width="28" height="24" rx="6" fill="#F43F5E"/>
+  <text x="398" y="448" class="f-mono" font-size="16" font-weight="700" fill="#F8FAFC">33.3 ms</text>
+  <rect x="358" y="462" width="28" height="24" rx="6" fill="url(#zenithGrad)"/>
+  <text x="398" y="480" class="f-mono" font-size="16" font-weight="700" fill="#10B981">33.04 ms</text>
+  <rect x="984" y="440" width="124" height="38" rx="19" fill="#0A2E25" stroke="#10B981" stroke-width="1.5"/>
+  <text x="1046" y="465" text-anchor="middle" class="f-mono" font-size="18" font-weight="800" fill="#10B981">+0.28ms s…</text>
+  <line x1="88" y1="506" x2="1108" y2="506" stroke="#23324D" stroke-width="1" opacity="0.5"/>
+  <text x="336" y="560" text-anchor="end" class="f-mono" font-size="17" font-weight="600" fill="#F8FAFC">check --rot-local (1-ho…</text>
+  <rect x="358" y="524" width="32" height="24" rx="6" fill="#F43F5E"/>
+  <text x="402" y="542" class="f-mono" font-size="16" font-weight="700" fill="#F8FAFC">38.0 ms</text>
+  <rect x="358" y="556" width="16" height="24" rx="6" fill="url(#zenithGrad)"/>
+  <text x="386" y="574" class="f-mono" font-size="16" font-weight="700" fill="#10B981">19.27 ms</text>
+  <rect x="984" y="534" width="124" height="38" rx="19" fill="#0A2E25" stroke="#10B981" stroke-width="1.5"/>
+  <text x="1046" y="559" text-anchor="middle" class="f-mono" font-size="18" font-weight="800" fill="#10B981">1.97x</text>
+  <line x1="88" y1="600" x2="1108" y2="600" stroke="#23324D" stroke-width="1" opacity="0.5"/>
+  <text x="336" y="654" text-anchor="end" class="f-mono" font-size="17" font-weight="600" fill="#F8FAFC">docs-check sovereignty …</text>
+  <rect x="358" y="618" width="8" height="24" rx="6" fill="#F43F5E"/>
+  <text x="378" y="636" class="f-mono" font-size="16" font-weight="700" fill="#F8FAFC">6.8 ms</text>
+  <rect x="358" y="650" width="8" height="24" rx="6" fill="url(#zenithGrad)"/>
+  <text x="378" y="668" class="f-mono" font-size="16" font-weight="700" fill="#10B981">6.79 ms</text>
+  <rect x="984" y="628" width="124" height="38" rx="19" fill="#0A2E25" stroke="#10B981" stroke-width="1.5"/>
+  <text x="1046" y="653" text-anchor="middle" class="f-mono" font-size="18" font-weight="800" fill="#10B981">6.79ms</text>
+  <rect x="1164" y="164" width="372" height="198" rx="20" fill="#111B2E" stroke="#23324D" stroke-width="2"/>
+  <rect x="1164" y="164" width="372" height="6" rx="3" fill="url(#zenithGrad)"/>
+  <text x="1196" y="216" class="f-sans" font-size="18" font-weight="600" fill="#94A3B8">Warm Check</text>
+  <text x="1196" y="278" class="f-sans" font-size="40" font-weight="800" fill="#10B981">19.98 ms</text>
+  <text x="1196" y="326" class="f-mono" font-size="16" fill="#F8FAFC">1.90x faster vs cold</text>
+  <rect x="1164" y="386" width="372" height="198" rx="20" fill="#111B2E" stroke="#23324D" stroke-width="2"/>
+  <rect x="1164" y="386" width="372" height="6" rx="3" fill="url(#zenithGrad)"/>
+  <text x="1196" y="438" class="f-sans" font-size="18" font-weight="600" fill="#94A3B8">Trust Scan</text>
+  <text x="1196" y="500" class="f-sans" font-size="40" font-weight="800" fill="#10B981">33.04 ms</text>
+  <text x="1196" y="548" class="f-mono" font-size="16" fill="#F8FAFC">125 files · 0 high/crit</text>
+  <rect x="1164" y="608" width="372" height="198" rx="20" fill="#111B2E" stroke="#23324D" stroke-width="2"/>
+  <rect x="1164" y="608" width="372" height="6" rx="3" fill="url(#zenithGrad)"/>
+  <text x="1196" y="660" class="f-sans" font-size="18" font-weight="600" fill="#94A3B8">Parallel Doctor</text>
+  <text x="1196" y="722" class="f-sans" font-size="40" font-weight="800" fill="#10B981">346.88 ms</text>
+  <text x="1196" y="770" class="f-mono" font-size="16" fill="#F8FAFC">1.61x vs 560ms seq</text>
+  <line x1="64" y1="844" x2="1536" y2="844" stroke="#23324D" stroke-width="1"/>
+  <text x="64" y="874" class="f-sans" font-size="15" font-weight="500" fill="#94A3B8">Warm incremental checks finish in 19.98 ms (1.90x speedup), full trust scans in 33.04 ms, and parallel 5-pillar d…</text>
+  <text x="1536" y="874" text-anchor="end" class="f-mono" font-size="13" fill="#94A3B8">MEOW-JOY · v1.0.0 · SVG Fallback Plate</text>
+</svg>

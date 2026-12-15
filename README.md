@@ -1,4 +1,5 @@
 <!-- [LAYER: UI] -->
+<!-- [DOC-VERSION: v1.0.0] -->
 # MEOW-JOY
 
 **Standalone, memory-safe Rust package library and native CLI for multi-million-LOC Joyzoning architectural conformance, Repo Rot & Sediment forensics, surgical healing, and bounded Zenith convergence loops.**
@@ -90,6 +91,23 @@ let report = meow_joy::audit_project(
 println!("Status: {} | Rot Index: {:.1}% | {:.1}ms",
     report.summary.status, report.summary.rot_index, report.telemetry.total_ms);
 ```
+
+## Release Benchmarks & Zenith Documentation
+
+Empirical measurements for `./target/release/meow-joy` (`7.12 MB` stripped LTO binary, macOS-26.5.1-arm64, 10 CPUs, `rustc 1.88.0`, auditing MEOW-JOY's 98 source files / 41,122 LOC / 278 edges):
+
+| Workload | Median Wall Time | Highlight |
+| :--- | :---: | :--- |
+| `docs-check . --json` | **6.79 ms** | Fail-closed Markdown & relative link verification |
+| `check --rot-local --neighborhood 1` | **19.27 ms** | 1-hop neighborhood rot check (**1.97x** vs cold) |
+| `check --theme zenith` (warm cache) | **19.98 ms** | **1.90x** faster than cold (`38.02 ms`), `96.02%` stability, `100.0%` rot |
+| `trust scan . --mode full-audit` | **33.04 ms** | 125 files, 17 `SEC-xxx` rules, `+0.28 ms` BLAKE3 ledger seal (`--save`) |
+| `doctor .` (parallel 5-pillar) | **346.88 ms** | **1.61x** faster than sequential (`560.0 ms`), includes `target/` hygiene scan |
+| `init <external-repo> --force` | **214.64 ms** | One-command onboarding (skills, baselines, 5-pillar doctor) |
+
+- **Empirical Benchmark Report**: [docs/BENCHMARKS_v1.0.0.md](./docs/BENCHMARKS_v1.0.0.md)
+- **Zenith Assurance Changelog (Passes 1–5)**: [docs/CHANGELOG_ZENITH_v1.0.0.md](./docs/CHANGELOG_ZENITH_v1.0.0.md)
+- **Grounded 16:9 Visual Plates & Guide**: [docs/visuals/VISUAL_GUIDE.md](./docs/visuals/VISUAL_GUIDE.md)
 
 ## Self-Joyzoned 5-Zone Architecture
 

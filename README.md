@@ -1,0 +1,76 @@
+<!-- [LAYER: UI] -->
+# MEOW-JOY
+
+**Standalone, memory-safe Rust package library and native CLI for multi-million-LOC Joyzoning architectural conformance, Repo Rot & Sediment forensics, surgical healing, and bounded Zenith convergence loops.**
+
+Designed intentionally to live **outside** target repositories and agent harnesses:
+
+- **Zero harness entanglement**: Fix rules or upgrade analysis once in `MEOW-JOY`, rebuild one binary/crate, and every target repo immediately benefits.
+- **Zero target-repo pollution**: Persistent incremental `bincode` caches (`~/.cache/meow-joy`) and Zenith session ledgers (`~/.local/state/meow-joy`) live strictly outside target git trees by default.
+- **Zero memory-safety crashes**: Enforced with `#![forbid(unsafe_code)]`, zero `mmap` (`SIGBUS`-immune on concurrent git checkouts), UTF-8 binary filtering, and per-file `catch_unwind` panic isolation.
+- **True Multi-Million-LOC speed**: Parallel `ignore` (ripgrep) traversal + `rayon` multi-core execution + pure-Rust `oxc_parser`/`oxc_semantic` JS/TS AST analysis + SIMD `blake3` incremental caching + flat `u32` CSR dependency graphs + $O(N \log N)$ Gini + iterative stack-overflow-proof Tarjan SCC.
+
+---
+
+## Install & Build
+
+```bash
+cargo build --release
+# Binary is at ./target/release/meow-joy
+# Optional: install globally on PATH
+cargo install --path .
+```
+
+## CLI Usage (Against Any External Repository)
+
+```bash
+# Full architectural + Repo Rot audit with zero-rot blocking Zenith theme
+meow-joy check /path/to/any-repo --rot --doctor --theme zenith
+
+# Machine-readable JSON / SARIF / GitHub Actions / Compact output
+meow-joy check /path/to/any-repo --json
+meow-joy check /path/to/any-repo --format sarif
+meow-joy check /path/to/any-repo --format compact
+
+# Post-edit fast neighborhood audit (warm incremental cache: milliseconds)
+meow-joy check /path/to/any-repo --rot-local --scope src/core/engine.ts --neighborhood 1
+
+# Surgically heal missing/misaligned [LAYER: <ZONE>] headers & unused JS/TS imports (SPI-112)
+meow-joy heal /path/to/any-repo --headers --rot --dry-run
+meow-joy heal /path/to/any-repo --headers --rot
+
+# Bounded self-judging Zenith convergence loop (external state dir)
+meow-joy zenith start /path/to/any-repo --id z1 --max-passes 4 --min-gravity 1.0
+meow-joy zenith observe z1 --tests-passed true --summary "Pruned dead imports and dead feature island"
+meow-joy zenith status z1
+meow-joy zenith finish z1
+
+# Explain any SPI-xxx code or ZENITH protocol
+meow-joy explain SPI-115
+meow-joy explain ZENITH
+```
+
+## Rust Library Usage (`Cargo.toml`)
+
+```toml
+[dependencies]
+meow-joy = { path = "../MEOW-JOY" }
+```
+
+```rust
+use meow_joy::domain::models::{AuditOptions, Theme};
+
+let report = meow_joy::audit_project(
+    "/path/to/target-repo",
+    &AuditOptions {
+        theme: Some(Theme::Zenith),
+        ..AuditOptions::default()
+    },
+)?;
+println!("Status: {} | Rot Index: {:.1}% | {:.1}ms",
+    report.summary.status, report.summary.rot_index, report.telemetry.total_ms);
+```
+
+## Self-Joyzoned 5-Zone Architecture
+
+Every source file in `MEOW-JOY` obeys Joyzoning's 5 canonical zones (`src/plumbing`, `src/domain`, `src/infrastructure`, `src/core`, `src/ui`) with `#![forbid(unsafe_code)]`, formal Domain traits (`IWorkspaceScanner`, `IAnalysisCache`, `IZenithStore`), and Tier-1 file size caps (`<= 800` lines).

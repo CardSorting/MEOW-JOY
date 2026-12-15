@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Layer 4: Single shared dev build runs clippy + unit + integration + QA regressions + CLI contracts + Zenith self-audit
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Static analysis (Clippy -D warnings)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Unit, integration, regression, CLI contract & self-audit suites
+        run: cargo test
+
+  # Layer 5: Release LTO build runs ONLY on main, version tags, or manual dispatch (never on PR churn)
+  release-verify:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch'
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binary & run Zenith self-audit
+        run: |
+          cargo build --release
+          ./target/release/meow-joy check . --rot --doctor --theme zenith --no-cache

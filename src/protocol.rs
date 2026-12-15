@@ -225,13 +225,17 @@ fn dispatch_trust_method(
                 disposition: FindingDisposition::from_str_name(param_str(p, &["disposition"]).unwrap_or("verified")).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Invalid 'disposition'".to_string()))?,
             };
             let rec = crate::trust_verify(&root, &req, state_dir).map_err(|e| ("TRUST_ERROR".to_string(), e))?;
-            Ok(json!({ "verification": rec }))
+            let text = format!(
+                "Verified {} at {:?} by {} (disposition={:?})",
+                rec.finding_id, rec.verification_level, rec.verifier, rec.disposition
+            );
+            Ok(json!({ "verification": rec, "text": text }))
         }
         _ => {
             let req = TrustDecisionRequest {
                 decision_id: param_str(p, &["id", "decisionId"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'id'".to_string()))?.to_string(),
                 finding_id: param_str(p, &["finding", "findingId"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'finding'".to_string()))?.to_string(),
-                chosen_action: param_str(p, &["action"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'action'".to_string()))?.to_string(),
+                chosen_action: param_str(p, &["chosenAction", "decisionAction", "action"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'chosenAction' (or 'action')".to_string()))?.to_string(),
                 owner: param_str(p, &["owner"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'owner'".to_string()))?.to_string(),
                 rationale: param_str(p, &["rationale"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'rationale'".to_string()))?.to_string(),
                 rejected_alternatives: Vec::new(),
@@ -239,7 +243,11 @@ fn dispatch_trust_method(
                 review_conditions: String::new(),
             };
             let rec = crate::trust_decide(&root, &req, state_dir).map_err(|e| ("TRUST_ERROR".to_string(), e))?;
-            Ok(json!({ "decision": rec }))
+            let text = format!(
+                "Recorded decision {} for {} (action={}, owner={})",
+                rec.decision_id, rec.finding_id, rec.chosen_action, rec.owner
+            );
+            Ok(json!({ "decision": rec, "text": text }))
         }
     }
 }

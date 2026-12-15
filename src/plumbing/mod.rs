@@ -26,5 +26,6 @@ pub mod shell_guard;
 pub mod test_extractor;
 pub mod text_diff;
 pub mod traversal_guard;
+pub mod trust_manifests;
 pub mod visual_svg;
 pub mod visual_types;

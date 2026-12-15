@@ -10,25 +10,24 @@ use crate::domain::trust_assessment::{
     build_system_discovery, build_threat_model, group_systemic_root_causes,
     select_adaptive_disciplines,
 };
+use crate::domain::trust_diff::{
+    extract_critical_asset_hashes, seal_ledger_mutation, verify_ledger_integrity,
+};
 use crate::domain::trust_models::{
     AssuranceArgument, EvidenceClassification, EvidenceConfidence, EvidenceDecisionRecord,
-    FindingDisposition, FindingSeverity, RemediationPriority, SystemDiscovery, TrustFinding,
-    TrustLedger, TrustMode, TrustScanReport, TrustWorkspaceSnapshot, VerificationLevel,
-    VerificationRecord,
+    FindingDisposition, FindingSeverity, RemediationPriority, SystemDiscovery,
+    TrustDecisionRequest, TrustFinding, TrustLedger, TrustMode, TrustScanReport,
+    TrustVerifyRequest, TrustWorkspaceSnapshot, VerificationLevel, VerificationRecord,
+};
+pub use crate::domain::trust_diff::{
+    explain_security_rule, list_security_rules, SecurityRuleExplanation,
 };
 use crate::plumbing::rot_healer::blake3_hex;
 use crate::plumbing::security_scanner::RawSecuritySignal;
-use std::collections::BTreeSet;
+use crate::plumbing::trust_manifests::InlineSuppression;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const TRUST_SCHEMA_VERSION: &str = "trust-integrity/zenith-v1";
-
-pub struct SecurityRuleExplanation {
-    pub code: &'static str,
-    pub title: &'static str,
-    pub category: &'static str,
-    pub doctrine: &'static str,
-    pub remediation: &'static str,
-}
 
 /// Deterministic stable finding identifier (`TF-<12 hex>`), anchored to rule + component + snippet hash.
 pub fn stable_finding_id(rule_id: &str, component: &str, redacted_snippet: &str) -> String {
@@ -135,8 +134,16 @@ pub fn build_trust_scan_report(
         &findings,
         existing_ledger,
     );
-    let (assurance_status, stop_conditions_triggered) =
+    let ledger_integrity = existing_ledger.map(verify_ledger_integrity);
+    let (assurance_status, mut stop_conditions_triggered) =
         determine_assurance_status(snapshot, &findings, completeness.qualified);
+    let mut final_status = assurance_status;
+    if let Some(ref li) = ledger_integrity {
+        if !li.verified {
+            stop_conditions_triggered.push(li.detail.clone());
+            final_status = "INCOMPLETE".to_string();
+        }
+    }
     let achieved_assurance_ceiling = findings
         .iter()
         .map(|f| f.verification_level)
@@ -152,7 +159,7 @@ pub fn build_trust_scan_report(
         root_dir: snapshot.root_dir.clone(),
         merkle_root: snapshot.merkle_root.clone(),
         scanned_at_ms: snapshot.scanned_at_ms,
-        assurance_status,
+        assurance_status: final_status,
         achieved_assurance_ceiling,
         stop_conditions_triggered,
         discovery,
@@ -161,9 +168,11 @@ pub fn build_trust_scan_report(
         threat_model,
         failure_modes,
         findings,
+        suppressions: snapshot.inline_suppressions.clone(),
         root_cause_groups,
         scorecard,
         completeness,
+        ledger_integrity,
         ledger_saved,
         duration_ms,
     }
@@ -191,27 +200,46 @@ fn mode_matches_category(mode: TrustMode, category: &str) -> bool {
     }
 }
 
+fn is_validly_suppressed(sig: &RawSecuritySignal, suppressions: &[InlineSuppression]) -> bool {
+    suppressions.iter().any(|s| {
+        s.valid
+            && s.file == sig.file
+            && s.rule_id.eq_ignore_ascii_case(&sig.rule_id)
+            && (s.line == sig.line || s.line + 1 == sig.line)
+    })
+}
+
 fn synthesize_findings(
     snapshot: &TrustWorkspaceSnapshot,
     discovery: &SystemDiscovery,
     mode: TrustMode,
     scope_filter: &[String],
 ) -> Vec<TrustFinding> {
+    let owners_by_path: BTreeMap<&str, &str> = snapshot
+        .asset_entries
+        .iter()
+        .filter(|a| a.owner != "Unknown")
+        .map(|a| (a.path.as_str(), a.owner.as_str()))
+        .collect();
     let mut findings = Vec::new();
     let mut seen_ids = BTreeSet::new();
 
     for sig in &snapshot.raw_signals {
         if !scope_filter.is_empty()
-            && !scope_filter
-                .iter()
-                .any(|s| sig.file.starts_with(s) || sig.file == *s)
+            && !scope_filter.iter().any(|s| sig.file.starts_with(s) || sig.file == *s)
         {
             continue;
         }
         if !mode_matches_category(mode, &sig.category) {
             continue;
         }
-        let finding = signal_to_finding(sig);
+        if is_validly_suppressed(sig, &snapshot.inline_suppressions) {
+            continue;
+        }
+        let mut finding = signal_to_finding(sig);
+        if let Some(&owner) = owners_by_path.get(finding.component.as_str()) {
+            finding.owner = Some(owner.to_string());
+        }
         if seen_ids.insert(finding.id.clone()) {
             findings.push(finding);
         }
@@ -367,34 +395,50 @@ fn reconcile_with_ledger(findings: &mut [TrustFinding], ledger: &TrustLedger) {
     }
 }
 
-/// Merges newly scanned findings into the persistent `TrustLedger` without duplicating IDs or erasing history.
-pub fn merge_into_ledger(existing: Option<TrustLedger>, report: &TrustScanReport) -> TrustLedger {
+/// Merges newly scanned findings into the persistent `TrustLedger` without duplicating IDs,
+/// preserving tamper-evident history and recording critical asset hashes for §42 drift triggers.
+pub fn merge_into_ledger(
+    existing: Option<TrustLedger>,
+    report: &TrustScanReport,
+    snapshot: &TrustWorkspaceSnapshot,
+) -> TrustLedger {
     let mut ledger = existing.unwrap_or_else(|| TrustLedger {
         schema_version: TRUST_SCHEMA_VERSION.to_string(),
         root_dir: report.root_dir.clone(),
         last_merkle_root: report.merkle_root.clone(),
         updated_at_ms: report.scanned_at_ms,
+        revision: 0,
+        ledger_chain_hash: String::new(),
+        tracked_critical_assets: BTreeMap::new(),
         engagement_ids: Vec::new(),
         findings: Vec::new(),
         decisions: Vec::new(),
         verifications: Vec::new(),
+        audit_log: Vec::new(),
     });
 
     ledger.last_merkle_root = report.merkle_root.clone();
-    ledger.updated_at_ms = report.scanned_at_ms;
+    ledger.tracked_critical_assets = extract_critical_asset_hashes(snapshot);
     if !ledger.engagement_ids.contains(&report.engagement_id) {
         ledger.engagement_ids.push(report.engagement_id.clone());
     }
 
     let current_ids: BTreeSet<&str> = report.findings.iter().map(|f| f.id.as_str()).collect();
+    let mut new_count = 0usize;
+    let mut regressed_count = 0usize;
     for f in &report.findings {
+        if f.classification == EvidenceClassification::Contradicted {
+            regressed_count += 1;
+        }
         if let Some(slot) = ledger.findings.iter_mut().find(|p| p.id == f.id) {
             *slot = f.clone();
         } else {
+            new_count += 1;
             ledger.findings.push(f.clone());
         }
     }
 
+    let mut auto_remediated = 0usize;
     if report.mode == TrustMode::FullAudit {
         for prev in &mut ledger.findings {
             if !current_ids.contains(prev.id.as_str()) && prev.disposition == FindingDisposition::Open
@@ -403,10 +447,25 @@ pub fn merge_into_ledger(existing: Option<TrustLedger>, report: &TrustScanReport
                 if prev.verification_level < VerificationLevel::Level2AutomatedValidation {
                     prev.verification_level = VerificationLevel::Level2AutomatedValidation;
                 }
+                auto_remediated += 1;
             }
         }
     }
 
+    seal_ledger_mutation(
+        &mut ledger,
+        "scan_merge",
+        format!(
+            "engagement={} mode={} findings={} new={} auto_remediated={} regressed={}",
+            report.engagement_id,
+            report.mode.as_str(),
+            report.findings.len(),
+            new_count,
+            auto_remediated,
+            regressed_count
+        ),
+        report.scanned_at_ms,
+    );
     ledger
 }
 
@@ -482,262 +541,137 @@ fn validate_verification_gates(
 }
 
 /// Validates and records a `VerificationRecord` enforcing §20 Separation of Implementation & Verification.
-#[allow(clippy::too_many_arguments)]
 pub fn apply_verification_record(
     ledger: &mut TrustLedger,
-    finding_id: &str,
-    level: VerificationLevel,
-    verifier: &str,
-    implementer: Option<&str>,
-    reproduced_before_fix: bool,
-    evidence_summary: &str,
-    regression_test_ref: Option<String>,
-    disposition: FindingDisposition,
+    req: &TrustVerifyRequest,
     now_ms: u64,
 ) -> Result<VerificationRecord, String> {
-    let (verifier_clean, separated) =
-        validate_verification_gates(level, verifier, implementer, reproduced_before_fix, evidence_summary)?;
+    let (verifier_clean, separated) = validate_verification_gates(
+        req.level,
+        &req.verifier,
+        req.implementer.as_deref(),
+        req.reproduced_before_fix,
+        &req.evidence_summary,
+    )?;
     let finding = ledger
         .findings
         .iter_mut()
-        .find(|f| f.id == finding_id)
-        .ok_or_else(|| format!("Finding `{finding_id}` not found in ledger; run `trust scan --save` first."))?;
+        .find(|f| f.id == req.finding_id)
+        .ok_or_else(|| {
+            format!(
+                "Finding `{}` not found in ledger; run `trust scan --save` first.",
+                req.finding_id
+            )
+        })?;
 
-    finding.verification_level = level;
-    finding.disposition = disposition;
-    finding.classification = if level >= VerificationLevel::Level4IndependentVerification {
+    finding.verification_level = req.level;
+    finding.disposition = req.disposition;
+    finding.classification = if req.level >= VerificationLevel::Level4IndependentVerification {
         EvidenceClassification::Verified
-    } else if reproduced_before_fix {
+    } else if req.reproduced_before_fix {
         EvidenceClassification::Demonstrated
     } else {
         EvidenceClassification::Observed
     };
-    if let Some(ref test_ref) = regression_test_ref {
+    if let Some(ref test_ref) = req.regression_test_ref {
         finding.regression_test_ref = Some(test_ref.clone());
     }
     let argument = build_assurance_argument(
-        finding, level, disposition, &verifier_clean, separated, reproduced_before_fix, evidence_summary,
+        finding,
+        req.level,
+        req.disposition,
+        &verifier_clean,
+        separated,
+        req.reproduced_before_fix,
+        &req.evidence_summary,
     );
     let rec = VerificationRecord {
-        finding_id: finding_id.to_string(),
+        finding_id: req.finding_id.clone(),
         merkle_root: ledger.last_merkle_root.clone(),
         recorded_at_ms: now_ms,
-        verifier: verifier_clean,
-        implementer: implementer.map(|s| s.trim().to_string()),
+        verifier: verifier_clean.clone(),
+        implementer: req.implementer.as_deref().map(|s| s.trim().to_string()),
         independent_separation_satisfied: separated,
-        verification_level: level,
-        reproduced_before_fix,
-        evidence_summary: evidence_summary.trim().to_string(),
-        regression_test_ref,
-        disposition,
+        verification_level: req.level,
+        reproduced_before_fix: req.reproduced_before_fix,
+        evidence_summary: req.evidence_summary.trim().to_string(),
+        regression_test_ref: req.regression_test_ref.clone(),
+        disposition: req.disposition,
         assurance_argument: argument,
     };
     ledger.verifications.push(rec.clone());
-    ledger.updated_at_ms = now_ms;
+    seal_ledger_mutation(
+        ledger,
+        "verification",
+        format!(
+            "finding={} level=L{} verifier={} disp={}",
+            req.finding_id,
+            req.level.numeric(),
+            verifier_clean,
+            req.disposition.as_str()
+        ),
+        now_ms,
+    );
     Ok(rec)
 }
 
 /// Validates and records an Evidence-Based Decision Record (EBDR, §7).
-#[allow(clippy::too_many_arguments)]
 pub fn apply_decision_record(
     ledger: &mut TrustLedger,
-    decision_id: &str,
-    finding_id: &str,
-    chosen_action: &str,
-    owner: &str,
-    rationale: &str,
-    rejected_alternatives: Vec<String>,
-    validation_requirements: &str,
-    review_conditions: &str,
+    req: &TrustDecisionRequest,
     now_ms: u64,
 ) -> Result<EvidenceDecisionRecord, String> {
-    let action = chosen_action.trim().to_ascii_lowercase();
+    let action = req.chosen_action.trim().to_ascii_lowercase();
     if !matches!(
         action.as_str(),
         "remediate" | "isolate" | "configure" | "monitor" | "accept-risk" | "defer" | "remove"
     ) {
         return Err(format!(
-            "Invalid decision action `{chosen_action}` (expected remediate|isolate|configure|monitor|accept-risk|defer|remove)"
+            "Invalid decision action `{}` (expected remediate|isolate|configure|monitor|accept-risk|defer|remove)",
+            req.chosen_action
         ));
     }
-    if owner.trim().is_empty() || rationale.trim().is_empty() {
+    if req.owner.trim().is_empty() || req.rationale.trim().is_empty() {
         return Err("Decision owner and rationale are mandatory (§7 EBDR).".to_string());
     }
 
-    if let Some(finding) = ledger.findings.iter_mut().find(|f| f.id == finding_id) {
-        finding.owner = Some(owner.trim().to_string());
+    if let Some(finding) = ledger.findings.iter_mut().find(|f| f.id == req.finding_id) {
+        finding.owner = Some(req.owner.trim().to_string());
         if action == "accept-risk" {
             finding.disposition = FindingDisposition::AcceptedRisk;
         }
     }
 
     let rec = EvidenceDecisionRecord {
-        decision_id: decision_id.trim().to_string(),
-        finding_id: finding_id.trim().to_string(),
+        decision_id: req.decision_id.trim().to_string(),
+        finding_id: req.finding_id.trim().to_string(),
         merkle_root: ledger.last_merkle_root.clone(),
         recorded_at_ms: now_ms,
-        chosen_action: action,
-        owner: owner.trim().to_string(),
-        rationale: rationale.trim().to_string(),
-        rejected_alternatives,
-        validation_requirements: if validation_requirements.trim().is_empty() {
+        chosen_action: action.clone(),
+        owner: req.owner.trim().to_string(),
+        rationale: req.rationale.trim().to_string(),
+        rejected_alternatives: req.rejected_alternatives.clone(),
+        validation_requirements: if req.validation_requirements.trim().is_empty() {
             "Level 2 automated regression test + Level 4 independent verification for High/Critical."
                 .to_string()
         } else {
-            validation_requirements.trim().to_string()
+            req.validation_requirements.trim().to_string()
         },
-        review_conditions: if review_conditions.trim().is_empty() {
+        review_conditions: if req.review_conditions.trim().is_empty() {
             "Reassess on dependency change, boundary change, or security incident (§42).".to_string()
         } else {
-            review_conditions.trim().to_string()
+            req.review_conditions.trim().to_string()
         },
     };
     ledger.decisions.push(rec.clone());
-    ledger.updated_at_ms = now_ms;
+    seal_ledger_mutation(
+        ledger,
+        "decision",
+        format!(
+            "decision={} finding={} action={} owner={}",
+            rec.decision_id, rec.finding_id, action, rec.owner
+        ),
+        now_ms,
+    );
     Ok(rec)
-}
-
-const SECURITY_RULE_CATALOG: &[SecurityRuleExplanation] = &[
-    SecurityRuleExplanation {
-        code: "TRUST",
-        title: "TRUST & INTEGRITY — Zenith Assurance Architecture",
-        category: "Executive Mandate & Epistemic Rigor",
-        doctrine: "Nothing is trusted merely because it exists. Nothing is condemned merely because it is unfamiliar. Nothing is declared fixed merely because a patch was applied. Maintain strict separation between Observed, Verified, Demonstrated, Inferred, Hypothesis, Assumption, Unknown, and Contradicted evidence.",
-        remediation: "Run `meow-joy trust scan <repo> --mode full-audit --save`, investigate systemic root causes, record decisions (`trust decide`), verify independently (`trust verify --level 4`), emit audience-appropriate reports (`trust report`), and deploy the modular skill to any repo (`trust deploy <repo>`).",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-001",
-        title: "Potential hardcoded secret or credential material",
-        category: "secret_exposure",
-        doctrine: "Detected via DeterministicSecretRedactor; raw values are always redacted in evidence. Static matches start as Observed until live/revoked status is verified.",
-        remediation: "Remove secret from source, rotate compromised credentials immediately, and inject via secret manager or runtime environment.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-002",
-        title: "Sensitive credential or environment file in workspace",
-        category: "secret_exposure",
-        doctrine: "Dual-scope credential denylist matched a protected credential file (`.env`, `.npmrc`, SSH/cloud key store). Contents are intentionally withheld.",
-        remediation: "Ensure file is git-ignored and absent from version history; keep only placeholder `.env.example` templates in repo.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-101",
-        title: "Dynamic code or shell execution surface",
-        category: "injection_and_execution",
-        doctrine: "Dynamic `eval`, `child_process.exec`, `subprocess(..., shell=True)`, `os.system`, or `dangerouslySetInnerHTML` creates high-impact injection sinks.",
-        remediation: "Use parameterized argv execution (`Command::new().arg()`, `execFile`) and strict input allowlists.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-102",
-        title: "Potential SQL string interpolation",
-        category: "injection_and_execution",
-        doctrine: "Constructing SQL queries with string concatenation or format interpolation risks SQL injection if tainted input reaches the query.",
-        remediation: "Replace string interpolation with parameterized queries / prepared statements.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-104",
-        title: "Unsafe Rust code block",
-        category: "injection_and_execution",
-        doctrine: "`unsafe` bypasses Rust memory safety and demands explicit soundness invariants and independent review.",
-        remediation: "Prefer safe Rust with `#![forbid(unsafe_code)]`; if FFI/unsafe is unavoidable, isolate it and document `// SAFETY:` proofs + Miri tests.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-105",
-        title: "Unsafe deserialization primitive",
-        category: "injection_and_execution",
-        doctrine: "Unrestricted deserialization (`pickle.loads`, `yaml.load`, `Marshal.load`) allows arbitrary code execution on attacker-controlled inputs.",
-        remediation: "Use `yaml.safe_load`, JSON/serde, or strictly typed schema deserializers.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-201",
-        title: "TLS certificate verification disabled",
-        category: "cryptography_and_transport",
-        doctrine: "Disabling certificate verification exposes network traffic to active MITM tampering.",
-        remediation: "Enable strict TLS verification and supply proper CA certificates instead of bypassing validation.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-202",
-        title: "Legacy weak cryptographic hash (MD5/SHA-1)",
-        category: "cryptography_and_transport",
-        doctrine: "MD5 and SHA-1 are collision-broken and unsafe for integrity, signatures, or credentials.",
-        remediation: "Use BLAKE3/SHA-256/SHA-3 for integrity and Argon2id/scrypt for password hashing.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-301",
-        title: "Overly permissive filesystem or CORS policy",
-        category: "auth_and_configuration",
-        doctrine: "`chmod 777` / `0o777` or wildcard CORS policies weaken least-privilege boundaries.",
-        remediation: "Restrict filesystem permissions (`0600`/`0644`/`0755`) and enumerate trusted CORS origins explicitly.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-401",
-        title: "Unpinned mutable GitHub Action ref",
-        category: "supply_chain",
-        doctrine: "Referencing CI actions via `@main`/`@master` allows silent upstream supply-chain substitution.",
-        remediation: "Pin external GitHub Actions to full 40-character immutable commit SHAs.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-402",
-        title: "Unverified remote script pipe-to-shell",
-        category: "supply_chain",
-        doctrine: "Piping `curl`/`wget` output straight into `sh`/`bash` executes unverified remote code.",
-        remediation: "Download versioned artifacts, verify SHA-256/BLAKE3 checksums or signatures, then execute.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-403",
-        title: "Mutable `:latest` container base image",
-        category: "supply_chain",
-        doctrine: "`:latest` tags break build reproducibility and provenance guarantees.",
-        remediation: "Pin container images to explicit versions and immutable `@sha256:...` digests.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-404",
-        title: "Container runs as root (missing non-root USER)",
-        category: "supply_chain",
-        doctrine: "Running container workloads as UID 0 expands compromise blast radius.",
-        remediation: "Add a dedicated non-root `USER` directive before `CMD`/`ENTRYPOINT`.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-405",
-        title: "Missing dependency lockfile",
-        category: "supply_chain",
-        doctrine: "Deployable projects without lockfiles cannot guarantee deterministic transitive dependency resolution.",
-        remediation: "Commit the canonical lockfile and enforce locked/frozen CI builds.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-501",
-        title: "Agentic / prompt-injection or Trojan Unicode threat",
-        category: "agentic_threats",
-        doctrine: "Prompt override directives, exfiltration chains, or invisible bidi/zero-width Unicode threaten agent execution integrity.",
-        remediation: "Remove hidden Unicode and untrusted override text; enforce instruction precedence and credential guards.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-601",
-        title: "Empty catch block silently swallowing errors",
-        category: "observability_and_resilience",
-        doctrine: "Silent exception swallowing degrades observability integrity and hides security or availability failures.",
-        remediation: "Log structured errors or propagate explicit failure states.",
-    },
-    SecurityRuleExplanation {
-        code: "SEC-602",
-        title: "No CI/CD verification workflow discovered",
-        category: "observability_and_resilience",
-        doctrine: "Automated regression controls prevent previously resolved defect classes from silently reappearing.",
-        remediation: "Add CI workflows running automated tests and `meow-joy trust scan` on every pull request.",
-    },
-];
-
-/// Returns structured explanation for `SEC-xxx` security rules or `TRUST` Zenith doctrine.
-pub fn explain_security_rule(code: &str) -> Option<SecurityRuleExplanation> {
-    let norm = code.trim().to_ascii_uppercase();
-    let target = if norm == "TRUST-INTEGRITY" { "TRUST" } else { norm.as_str() };
-    SECURITY_RULE_CATALOG
-        .iter()
-        .find(|e| e.code == target)
-        .map(|e| SecurityRuleExplanation {
-            code: e.code,
-            title: e.title,
-            category: e.category,
-            doctrine: e.doctrine,
-            remediation: e.remediation,
-        })
 }

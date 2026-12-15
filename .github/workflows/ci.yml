@@ -16,11 +16,14 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Layer 4: Single shared dev build runs clippy + unit + integration + QA regressions + CLI contracts + Zenith self-audit
+  # Layer 4: Single shared dev build runs clippy + library-only check + full tests + Zenith self-audit
   verify:
     runs-on: ubuntu-latest
     steps:
@@ -29,8 +32,10 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Static analysis (Clippy -D warnings)
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Static analysis (Clippy -D warnings & library-only check)
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo check --no-default-features
       - name: Unit, integration, regression, CLI contract & self-audit suites
         run: cargo test
 
@@ -43,7 +48,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build release binary & run Zenith self-audit
+      - name: Build release binary & run Zenith self-audit + Docs + Trust scan
         run: |
           cargo build --release
           ./target/release/meow-joy check . --rot --doctor --theme zenith --no-cache
+          ./target/release/meow-joy docs-check .
+          ./target/release/meow-joy trust scan . --fail-on high

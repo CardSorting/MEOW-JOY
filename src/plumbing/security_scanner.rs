@@ -228,7 +228,8 @@ pub fn extract_surface_signals(rel_path: &str, content: &str) -> FileSurfaceSign
 }
 
 /// Checks if a file path itself represents a sensitive credential store that must not live in a repo.
-pub fn scan_sensitive_path_signal(rel_path: &str) -> Option<RawSecuritySignal> {
+/// Distinguishes git-ignored local workspace files (`medium`) from tracked/unignored files (`critical`).
+pub fn scan_sensitive_path_signal(rel_path: &str, is_git_ignored: bool) -> Option<RawSecuritySignal> {
     let lower = rel_path.to_ascii_lowercase();
     if is_test_path(&lower) {
         return None;
@@ -237,20 +238,37 @@ pub fn scan_sensitive_path_signal(rel_path: &str) -> Option<RawSecuritySignal> {
         rel_path,
         CredentialDenyScope::ModelContext,
     )?;
+    let (severity, msg) = if is_git_ignored {
+        (
+            "medium",
+            format!(
+                "Local git-ignored credential file `{rel_path}` ({label}) exists in workspace; contents withheld. Verify it never enters staging or agent tool context."
+            ),
+        )
+    } else {
+        (
+            "critical",
+            format!(
+                "Unignored/potentially tracked credential file `{rel_path}` ({label}) present in repository! File contents were withheld to prevent secret leakage."
+            ),
+        )
+    };
     Some(RawSecuritySignal {
         rule_id: "SEC-002".to_string(),
         category: "secret_exposure".to_string(),
         root_cause_class: "SecretHygieneGap".to_string(),
-        severity: "high".to_string(),
+        severity: severity.to_string(),
         confidence: "high".to_string(),
         file: rel_path.to_string(),
         line: 1,
-        title: "Sensitive credential or environment file present in workspace".to_string(),
-        message: format!(
-            "Path `{rel_path}` matches protected credential classification ({label}). File contents were NOT printed to prevent secret leakage."
-        ),
+        title: if is_git_ignored {
+            "Local git-ignored credential file present in workspace".to_string()
+        } else {
+            "Unignored sensitive credential or environment file in repository".to_string()
+        },
+        message: msg,
         redacted_snippet: format!("[CONTENT_WITHHELD: {label}]"),
-        detection_limitation: "Static path classification only; verify whether file is git-tracked, git-ignored, or contains live credentials.".to_string(),
+        detection_limitation: "Static path + .gitignore check; verify `git ls-files` and git history for prior commits.".to_string(),
         remediation_hint: "Remove credential files from version control, add to .gitignore, rotate exposed credentials, and load via secret manager or .env.example template.".to_string(),
     })
 }
@@ -258,7 +276,9 @@ pub fn scan_sensitive_path_signal(rel_path: &str) -> Option<RawSecuritySignal> {
 fn is_self_detector_file(lower_path: &str) -> bool {
     lower_path.ends_with("secret_redactor.rs")
         || lower_path.ends_with("security_scanner.rs")
+        || lower_path.ends_with("trust_manifests.rs")
         || lower_path.ends_with("trust_rules.rs")
+        || lower_path.ends_with("trust_diff.rs")
 }
 
 fn is_comment_or_regex_line(trimmed: &str) -> bool {
@@ -320,6 +340,19 @@ const RULE_SPECS: &[RuleSpec] = &[
         remediation: "Use parameterized queries / prepared statements for all dynamic values.",
         scope: "code",
         pattern: r#"(?i)(?:SELECT|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\s+[^\n]*(?:\$\{|\+\s*[a-zA-Z_]\w*|format!\s*\()"#,
+    },
+    RuleSpec {
+        rule_id: "SEC-103",
+        category: "injection_and_execution",
+        root_cause_class: "UntrustedExecutionBoundary",
+        severity: "high",
+        confidence: "medium",
+        title: "Potential path traversal or unsafe archive extraction (ZipSlip)",
+        message: "Unvalidated archive extraction (`extractall`) or direct filesystem access with request parameters risks path traversal outside intended directories.",
+        limitation: "Static pattern match; verify whether destination paths are canonicalized and confined to an allowlisted root.",
+        remediation: "Validate every archive entry and user path via canonical root containment checks before reading or writing.",
+        scope: "dynamic_code",
+        pattern: r"(?:\.(?:extractall)\s*\(|fs\.readFile(?:Sync)?\s*\([^)]*req\.|open\s*\([^)]*request\.)",
     },
     RuleSpec {
         rule_id: "SEC-104",
@@ -481,13 +514,22 @@ fn scan_hardcoded_secrets(
     if matches!(kind, DiscoveredAssetKind::Lockfile) {
         return;
     }
+    static PEM_HEADER_RE: OnceLock<Regex> = OnceLock::new();
+    let pem_re = PEM_HEADER_RE
+        .get_or_init(|| Regex::new(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----").unwrap());
+
     for (idx, line) in content.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.len() < 12 || is_comment_or_regex_line(trimmed) {
             continue;
         }
-        let redacted = DeterministicSecretRedactor::redact(trimmed);
-        if redacted != trimmed && redacted.contains("[REDACTED:") {
+        let is_pem_header = pem_re.is_match(trimmed);
+        let redacted = if is_pem_header {
+            "[REDACTED:pem_private_key_block]".to_string()
+        } else {
+            DeterministicSecretRedactor::redact(trimmed)
+        };
+        if is_pem_header || (redacted != trimmed && redacted.contains("[REDACTED:")) {
             let (sev, conf) = if is_test {
                 ("low", "low")
             } else if kind == DiscoveredAssetKind::Documentation {
@@ -503,15 +545,23 @@ fn scan_hardcoded_secrets(
                 confidence: conf.to_string(),
                 file: rel_path.to_string(),
                 line: idx + 1,
-                title: "Potential hardcoded secret or credential material".to_string(),
+                title: if is_pem_header {
+                    "Committed PEM private key block".to_string()
+                } else {
+                    "Potential hardcoded secret or credential material".to_string()
+                },
                 message: if is_test {
                     "Credential-like pattern detected inside test/fixture file; verify it is a synthetic placeholder and not a live secret.".to_string()
                 } else {
-                    "Pattern matched known secret/token/credential format (value redacted in evidence output).".to_string()
+                    "Pattern matched known secret/token/private-key format (value redacted in evidence output).".to_string()
                 },
-                redacted_snippet: redacted_excerpt(trimmed),
+                redacted_snippet: if is_pem_header {
+                    "[REDACTED:pem_private_key_block]".to_string()
+                } else {
+                    redacted_excerpt(trimmed)
+                },
                 detection_limitation: "Regex pattern match only; cannot distinguish revoked/dummy values from live credentials without runtime/provider verification.".to_string(),
-                remediation_hint: "Remove hardcoded secrets from source, rotate compromised credentials immediately, and inject via runtime secret manager.".to_string(),
+                remediation_hint: "Remove hardcoded secrets/private keys from source, rotate compromised credentials immediately, and inject via runtime secret manager.".to_string(),
             });
         }
     }

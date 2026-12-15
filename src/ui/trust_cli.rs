@@ -1,23 +1,30 @@
 // [LAYER: UI]
-//! CLI command handler for `meow-joy trust` (`scan`, `report`, `ledger`, `verify`, `decide`, `deploy`).
+//! CLI command handler for `meow-joy trust` (`scan`, `diff`, `zenith-review`, `rules`, `report`, `ledger`, `verify`, `decide`, `deploy`).
 //! Hard Invariant: Zero imports from `infrastructure`; delegates strictly through `crate::` facade.
 
 use crate::domain::trust_models::{
-    FindingDisposition, ReportAudience, TrustMode, VerificationLevel,
+    FailOnSeverity, FindingDisposition, ReportAudience, TrustDecisionRequest, TrustMode,
+    TrustScanReport, TrustVerifyRequest, VerificationLevel,
 };
 use crate::ui::cli_args::{OutputFormat, TrustCommand};
 use crate::ui::trust_formatters::{
-    format_skill_deploy_text, format_trust_ledger_text, format_trust_report_markdown,
-    format_trust_scan_compact, format_trust_scan_sarif, format_trust_scan_text,
+    format_skill_deploy_text, format_trust_diff_text, format_trust_ledger_text,
+    format_trust_report_markdown, format_trust_rules_text, format_trust_scan_compact,
+    format_trust_scan_sarif, format_trust_scan_text, format_zenith_review_text,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 pub fn handle_trust_command(action: TrustCommand, state_dir: Option<PathBuf>) -> ExitCode {
     match action {
-        TrustCommand::Scan { target, mode, scope, save, id, format, json, markdown } => {
-            run_scan(target, &mode, scope, save, id, format, json, markdown, state_dir)
+        TrustCommand::Scan { target, mode, scope, save, id, format, json, markdown, fail_on } => {
+            run_scan(&target, &mode, scope, save, id, format, json, markdown, &fail_on, state_dir)
         }
+        TrustCommand::Diff { target, mode, fail_on_new, json } => {
+            run_diff(&target, &mode, fail_on_new, json, state_dir)
+        }
+        TrustCommand::ZenithReview { target, json } => run_zenith_review(&target, json, state_dir),
+        TrustCommand::Rules { category, json } => run_rules(category.as_deref(), json),
         TrustCommand::Report { target, audience, mode, out, json } => {
             run_report(&target, &audience, &mode, out, json, state_dir)
         }
@@ -25,14 +32,24 @@ pub fn handle_trust_command(action: TrustCommand, state_dir: Option<PathBuf>) ->
         TrustCommand::Verify {
             target, finding, level, verifier, implementer, reproduced, evidence, regression_test, disposition, json,
         } => run_verify(
-            &target, &finding, level, &verifier, implementer.as_deref(), reproduced,
-            &evidence, regression_test, &disposition, json, state_dir,
+            &target, finding, level, verifier, implementer, reproduced, evidence, regression_test, &disposition, json, state_dir,
         ),
         TrustCommand::Decide {
             target, id, finding, action, owner, rationale, rejected, validation, review, json,
         } => run_decide(
-            &target, &id, &finding, &action, &owner, &rationale, rejected,
-            &validation, &review, json, state_dir,
+            &target,
+            TrustDecisionRequest {
+                decision_id: id,
+                finding_id: finding,
+                chosen_action: action,
+                owner,
+                rationale,
+                rejected_alternatives: rejected,
+                validation_requirements: validation,
+                review_conditions: review,
+            },
+            json,
+            state_dir,
         ),
         TrustCommand::Deploy { target, skills, scaffold, force, json } => {
             run_deploy(&target, skills, scaffold, force, json)
@@ -42,7 +59,7 @@ pub fn handle_trust_command(action: TrustCommand, state_dir: Option<PathBuf>) ->
 
 #[allow(clippy::too_many_arguments)]
 fn run_scan(
-    target: String,
+    target: &str,
     mode_raw: &str,
     scope: Option<String>,
     save: bool,
@@ -50,12 +67,15 @@ fn run_scan(
     format: OutputFormat,
     json: bool,
     markdown: bool,
+    fail_on_raw: &str,
     state_dir: Option<PathBuf>,
 ) -> ExitCode {
     let Some(mode) = TrustMode::from_str_name(mode_raw) else {
-        eprintln!(
-            "[meow-joy] error: invalid --mode `{mode_raw}` (expected full-audit|red-team|harden|deep-review|verify|workspace-hygiene|supply-chain|resilience|trust-report|continuous-assurance)"
-        );
+        eprintln!("[meow-joy] error: invalid --mode `{mode_raw}`");
+        return ExitCode::from(2);
+    };
+    let Some(fail_on) = FailOnSeverity::from_str_name(fail_on_raw) else {
+        eprintln!("[meow-joy] error: invalid --fail-on `{fail_on_raw}` (expected critical|high|medium|low|none)");
         return ExitCode::from(2);
     };
     let scope_files: Vec<String> = scope
@@ -65,19 +85,23 @@ fn run_scan(
         .filter(|p| !p.is_empty())
         .collect();
 
-    let report = match crate::trust_scan(&target, mode, &scope_files, save, id.as_deref(), state_dir.clone()) {
+    let report = match crate::trust_scan(target, mode, &scope_files, save, id.as_deref(), state_dir.clone()) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("[meow-joy] error: {e}");
             return ExitCode::from(2);
         }
     };
-    let rendered = render_scan_output(&report, &target, format, json, markdown, state_dir);
+    let rendered = render_scan_output(&report, target, format, json, markdown, state_dir);
     print!("{rendered}");
     if !rendered.ends_with('\n') {
         println!();
     }
-    if report.assurance_status == "ACTION_REQUIRED" || report.assurance_status == "INCOMPLETE" {
+    let threshold_breached = report.findings.iter().any(|f| {
+        matches!(f.disposition, FindingDisposition::Open | FindingDisposition::InInvestigation)
+            && fail_on.triggers_on(f.severity)
+    });
+    if report.assurance_status == "INCOMPLETE" || threshold_breached {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
@@ -85,7 +109,7 @@ fn run_scan(
 }
 
 fn render_scan_output(
-    report: &crate::domain::trust_models::TrustScanReport,
+    report: &TrustScanReport,
     target: &str,
     format: OutputFormat,
     json: bool,
@@ -104,6 +128,68 @@ fn render_scan_output(
     }
 }
 
+fn run_diff(
+    target: &str,
+    mode_raw: &str,
+    fail_on_new: bool,
+    json: bool,
+    state_dir: Option<PathBuf>,
+) -> ExitCode {
+    let Some(mode) = TrustMode::from_str_name(mode_raw) else {
+        eprintln!("[meow-joy] error: invalid --mode `{mode_raw}`");
+        return ExitCode::from(2);
+    };
+    match crate::trust_diff(target, mode, state_dir) {
+        Ok(diff) => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&diff).unwrap_or_else(|_| "{}".into()));
+            } else {
+                print!("{}", format_trust_diff_text(&diff));
+            }
+            if !diff.ledger_integrity.verified || (fail_on_new && diff.has_regressions_or_new) {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(e) => {
+            eprintln!("[meow-joy] error: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run_zenith_review(target: &str, json: bool, state_dir: Option<PathBuf>) -> ExitCode {
+    match crate::trust_zenith_review(target, state_dir) {
+        Ok(rev) => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rev).unwrap_or_else(|_| "{}".into()));
+            } else {
+                print!("{}", format_zenith_review_text(&rev));
+            }
+            if rev.verdict == "READY_QUALIFIED" {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
+        Err(e) => {
+            eprintln!("[meow-joy] error: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run_rules(category: Option<&str>, json: bool) -> ExitCode {
+    let rules = crate::trust_rules(category);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rules).unwrap_or_else(|_| "[]".into()));
+    } else {
+        print!("{}", format_trust_rules_text(&rules));
+    }
+    ExitCode::SUCCESS
+}
+
 fn run_report(
     target: &str,
     audience_raw: &str,
@@ -113,73 +199,60 @@ fn run_report(
     state_dir: Option<PathBuf>,
 ) -> ExitCode {
     let Some(audience) = ReportAudience::from_str_name(audience_raw) else {
-        eprintln!(
-            "[meow-joy] error: invalid --audience `{audience_raw}` (expected engineering|executive|public)"
-        );
+        eprintln!("[meow-joy] error: invalid --audience `{audience_raw}` (expected engineering|executive|public)");
         return ExitCode::from(2);
     };
     let Some(mode) = TrustMode::from_str_name(mode_raw) else {
         eprintln!("[meow-joy] error: invalid --mode `{mode_raw}`");
         return ExitCode::from(2);
     };
-    match crate::trust_scan(target, mode, &[], false, None, state_dir.clone()) {
-        Ok(report) => {
-            let ledger = crate::trust_ledger(target, state_dir).ok().flatten();
-            let md = format_trust_report_markdown(&report, ledger.as_ref(), audience);
-            if let Some(out_path) = out {
-                if let Err(e) = crate::trust_write_report_file(&out_path, &md) {
-                    eprintln!("[meow-joy] error: {e}");
-                    return ExitCode::from(1);
-                }
-                if json {
-                    let payload = serde_json::json!({
-                        "written": out_path.to_string_lossy(),
-                        "audience": audience,
-                        "assuranceStatus": report.assurance_status,
-                    });
-                    println!("{}", serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into()));
-                } else {
-                    println!("[meow-joy] wrote trust report to {}", out_path.display());
-                }
-            } else if json {
-                let payload = serde_json::json!({
-                    "audience": audience,
-                    "assuranceStatus": report.assurance_status,
-                    "markdown": md,
-                });
-                println!("{}", serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into()));
-            } else {
-                print!("{md}");
-            }
-            ExitCode::SUCCESS
-        }
+    let report = match crate::trust_scan(target, mode, &[], false, None, state_dir.clone()) {
+        Ok(r) => r,
         Err(e) => {
             eprintln!("[meow-joy] error: {e}");
-            ExitCode::from(2)
+            return ExitCode::from(2);
         }
+    };
+    let ledger = crate::trust_ledger(target, state_dir).ok().flatten();
+    let md = format_trust_report_markdown(&report, ledger.as_ref(), audience);
+    if let Some(out_path) = out {
+        if let Err(e) = crate::trust_write_report_file(&out_path, &md) {
+            eprintln!("[meow-joy] error: {e}");
+            return ExitCode::from(1);
+        }
+        if json {
+            let p = serde_json::json!({ "written": out_path.to_string_lossy(), "audience": audience, "assuranceStatus": report.assurance_status });
+            println!("{}", serde_json::to_string_pretty(&p).unwrap_or_else(|_| "{}".into()));
+        } else {
+            println!("[meow-joy] wrote trust report to {}", out_path.display());
+        }
+    } else if json {
+        let p = serde_json::json!({ "audience": audience, "assuranceStatus": report.assurance_status, "markdown": md });
+        println!("{}", serde_json::to_string_pretty(&p).unwrap_or_else(|_| "{}".into()));
+    } else {
+        print!("{md}");
     }
+    ExitCode::SUCCESS
 }
 
 fn run_ledger(target: &str, json: bool, state_dir: Option<PathBuf>) -> ExitCode {
     match crate::trust_ledger(target, state_dir) {
         Ok(Some(ledger)) => {
+            let integrity = crate::trust_verify_ledger_integrity(&ledger);
             if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&ledger).unwrap_or_else(|_| "{}".into())
-                );
+                let p = serde_json::json!({ "integrity": integrity, "ledger": ledger });
+                println!("{}", serde_json::to_string_pretty(&p).unwrap_or_else(|_| "{}".into()));
             } else {
+                println!("[Ledger Integrity: {} — {}]", if integrity.verified { "VERIFIED" } else { "TAMPERED" }, integrity.detail);
                 print!("{}", format_trust_ledger_text(&ledger));
             }
-            ExitCode::SUCCESS
+            if integrity.verified { ExitCode::SUCCESS } else { ExitCode::from(1) }
         }
         Ok(None) => {
             if json {
                 println!("null");
             } else {
-                println!(
-                    "[meow-joy] no persisted trust ledger for `{target}` (run `meow-joy trust scan {target} --save`)"
-                );
+                println!("[meow-joy] no persisted trust ledger for `{target}` (run `meow-joy trust scan {target} --save`)");
             }
             ExitCode::SUCCESS
         }
@@ -193,13 +266,13 @@ fn run_ledger(target: &str, json: bool, state_dir: Option<PathBuf>) -> ExitCode 
 #[allow(clippy::too_many_arguments)]
 fn run_verify(
     target: &str,
-    finding: &str,
+    finding_id: String,
     level_raw: u8,
-    verifier: &str,
-    implementer: Option<&str>,
-    reproduced: bool,
-    evidence: &str,
-    regression_test: Option<String>,
+    verifier: String,
+    implementer: Option<String>,
+    reproduced_before_fix: bool,
+    evidence_summary: String,
+    regression_test_ref: Option<String>,
     disposition_raw: &str,
     json: bool,
     state_dir: Option<PathBuf>,
@@ -209,37 +282,28 @@ fn run_verify(
         return ExitCode::from(2);
     };
     let Some(disposition) = FindingDisposition::from_str_name(disposition_raw) else {
-        eprintln!(
-            "[meow-joy] error: invalid --disposition `{disposition_raw}` (expected open|in-investigation|remediated|verified|accepted-risk|false-positive|contradicted)"
-        );
+        eprintln!("[meow-joy] error: invalid --disposition `{disposition_raw}`");
         return ExitCode::from(2);
     };
-    match crate::trust_verify(
-        target,
-        finding,
+    let req = TrustVerifyRequest {
+        finding_id,
         level,
         verifier,
         implementer,
-        reproduced,
-        evidence,
-        regression_test,
+        reproduced_before_fix,
+        evidence_summary,
+        regression_test_ref,
         disposition,
-        state_dir,
-    ) {
+    };
+    match crate::trust_verify(target, &req, state_dir) {
         Ok(rec) => {
             if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&rec).unwrap_or_else(|_| "{}".into())
-                );
+                println!("{}", serde_json::to_string_pretty(&rec).unwrap_or_else(|_| "{}".into()));
             } else {
                 println!(
                     "[meow-joy] verified {} at {} (verifier={}, separated={}, disposition={})",
-                    rec.finding_id,
-                    rec.verification_level.label(),
-                    rec.verifier,
-                    rec.independent_separation_satisfied,
-                    rec.disposition.as_str()
+                    rec.finding_id, rec.verification_level.label(), rec.verifier,
+                    rec.independent_separation_satisfied, rec.disposition.as_str()
                 );
             }
             ExitCode::SUCCESS
@@ -251,45 +315,20 @@ fn run_verify(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_decide(
     target: &str,
-    decision_id: &str,
-    finding: &str,
-    action: &str,
-    owner: &str,
-    rationale: &str,
-    rejected: Vec<String>,
-    validation: &str,
-    review: &str,
+    req: TrustDecisionRequest,
     json: bool,
     state_dir: Option<PathBuf>,
 ) -> ExitCode {
-    match crate::trust_decide(
-        target,
-        decision_id,
-        finding,
-        action,
-        owner,
-        rationale,
-        rejected,
-        validation,
-        review,
-        state_dir,
-    ) {
+    match crate::trust_decide(target, &req, state_dir) {
         Ok(rec) => {
             if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&rec).unwrap_or_else(|_| "{}".into())
-                );
+                println!("{}", serde_json::to_string_pretty(&rec).unwrap_or_else(|_| "{}".into()));
             } else {
                 println!(
                     "[meow-joy] recorded EBDR {} for {} (action={}, owner={}, merkle={})",
-                    rec.decision_id,
-                    rec.finding_id,
-                    rec.chosen_action,
-                    rec.owner,
+                    rec.decision_id, rec.finding_id, rec.chosen_action, rec.owner,
                     &rec.merkle_root[..16.min(rec.merkle_root.len())]
                 );
             }
@@ -309,18 +348,11 @@ fn run_deploy(
     force: bool,
     json: bool,
 ) -> ExitCode {
-    let resolved = if skills.is_empty() {
-        vec!["trust-integrity".to_string()]
-    } else {
-        skills
-    };
+    let resolved = if skills.is_empty() { vec!["trust-integrity".to_string()] } else { skills };
     match crate::skills_deploy(target, &resolved, scaffold, force) {
         Ok(rep) => {
             if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into())
-                );
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into()));
             } else {
                 print!("{}", format_skill_deploy_text(&rep));
             }

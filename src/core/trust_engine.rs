@@ -1,14 +1,17 @@
 // [LAYER: CORE]
 //! TRUST & INTEGRITY — Zenith Assurance Engine (`TrustEngine`).
 //! Orchestrates universal system discovery, evidence-first security scanning,
-//! persistent ledger reconciliation (no duplicate work), Evidence-Based Decision Records,
-//! and Separation-of-Duties verification gates.
+//! tamper-evident ledger reconciliation, baseline drift & §42 reassessment triggers,
+//! automated §43 Zenith Review closure gates, EBDRs, and Separation-of-Duties verification.
 //! Hard Invariant: Zero direct I/O; zero `infrastructure` or `ui` imports.
 
 use crate::domain::interfaces::{ITrustScanner, ITrustStore};
+use crate::domain::trust_diff::{
+    build_zenith_review, compute_trust_diff, extract_critical_asset_hashes, verify_ledger_integrity,
+};
 use crate::domain::trust_models::{
-    EvidenceDecisionRecord, FindingDisposition, TrustLedger, TrustMode, TrustScanReport,
-    VerificationLevel, VerificationRecord,
+    EvidenceDecisionRecord, TrustDecisionRequest, TrustDiffReport, TrustLedger, TrustMode,
+    TrustScanReport, TrustVerifyRequest, VerificationRecord, ZenithReviewReport,
 };
 use crate::domain::trust_rules::{
     apply_decision_record, apply_verification_record, build_trust_scan_report, merge_into_ledger,
@@ -56,79 +59,86 @@ impl<'a, S: ITrustScanner, T: ITrustStore> TrustEngine<'a, S, T> {
             save_ledger,
         );
         if save_ledger {
-            let merged = merge_into_ledger(existing_ledger, &report);
+            let merged = merge_into_ledger(existing_ledger, &report, &snapshot);
             self.store.save_ledger(&snapshot.root_dir, &merged)?;
         }
         Ok(report)
+    }
+
+    pub fn diff(&self, root_dir: &str, mode: TrustMode) -> Result<TrustDiffReport, String> {
+        let snapshot = self.scanner.scan_trust_workspace(root_dir)?;
+        let ledger = self.store.load_ledger(&snapshot.root_dir)?.ok_or_else(|| {
+            format!(
+                "No persisted trust ledger for `{root_dir}`; run `meow-joy trust scan {root_dir} --save` first."
+            )
+        })?;
+        let report = build_trust_scan_report(
+            &snapshot,
+            mode,
+            format!("diff-{}", snapshot.scanned_at_ms),
+            &[],
+            Some(&ledger),
+            env!("CARGO_PKG_VERSION"),
+            0.0,
+            false,
+        );
+        let cur_assets = extract_critical_asset_hashes(&snapshot);
+        Ok(compute_trust_diff(&report, &cur_assets, &ledger))
+    }
+
+    pub fn zenith_review(&self, root_dir: &str) -> Result<ZenithReviewReport, String> {
+        let snapshot = self.scanner.scan_trust_workspace(root_dir)?;
+        let ledger = self.store.load_ledger(&snapshot.root_dir)?;
+        let report = build_trust_scan_report(
+            &snapshot,
+            TrustMode::FullAudit,
+            format!("zenith-review-{}", snapshot.scanned_at_ms),
+            &[],
+            ledger.as_ref(),
+            env!("CARGO_PKG_VERSION"),
+            0.0,
+            false,
+        );
+        let cur_assets = extract_critical_asset_hashes(&snapshot);
+        Ok(build_zenith_review(&report, &cur_assets, ledger.as_ref()))
     }
 
     pub fn load_ledger(&self, root_dir: &str) -> Result<Option<TrustLedger>, String> {
         self.store.load_ledger(root_dir)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn verify_finding(
         &self,
         root_dir: &str,
-        finding_id: &str,
-        level: VerificationLevel,
-        verifier: &str,
-        implementer: Option<&str>,
-        reproduced_before_fix: bool,
-        evidence_summary: &str,
-        regression_test_ref: Option<String>,
-        disposition: FindingDisposition,
+        req: &TrustVerifyRequest,
     ) -> Result<VerificationRecord, String> {
         let mut ledger = self.store.load_ledger(root_dir)?.ok_or_else(|| {
             format!("No persisted trust ledger for `{root_dir}`; run `meow-joy trust scan {root_dir} --save` first.")
         })?;
-        let now_ms = current_epoch_ms();
-        let rec = apply_verification_record(
-            &mut ledger,
-            finding_id,
-            level,
-            verifier,
-            implementer,
-            reproduced_before_fix,
-            evidence_summary,
-            regression_test_ref,
-            disposition,
-            now_ms,
-        )?;
+        let integrity = verify_ledger_integrity(&ledger);
+        if !integrity.verified {
+            return Err(format!("Refusing to mutate tampered ledger: {}", integrity.detail));
+        }
+        let rec = apply_verification_record(&mut ledger, req, current_epoch_ms())?;
         self.store.save_ledger(root_dir, &ledger)?;
         Ok(rec)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn record_decision(
         &self,
         root_dir: &str,
-        decision_id: &str,
-        finding_id: &str,
-        chosen_action: &str,
-        owner: &str,
-        rationale: &str,
-        rejected_alternatives: Vec<String>,
-        validation_requirements: &str,
-        review_conditions: &str,
+        req: &TrustDecisionRequest,
     ) -> Result<EvidenceDecisionRecord, String> {
-        let clean_id = validate_engagement_id(decision_id)?;
+        let mut clean_req = req.clone();
+        clean_req.decision_id = validate_engagement_id(&req.decision_id)?;
         let mut ledger = self.store.load_ledger(root_dir)?.ok_or_else(|| {
             format!("No persisted trust ledger for `{root_dir}`; run `meow-joy trust scan {root_dir} --save` first.")
         })?;
-        let now_ms = current_epoch_ms();
-        let rec = apply_decision_record(
-            &mut ledger,
-            &clean_id,
-            finding_id,
-            chosen_action,
-            owner,
-            rationale,
-            rejected_alternatives,
-            validation_requirements,
-            review_conditions,
-            now_ms,
-        )?;
+        let integrity = verify_ledger_integrity(&ledger);
+        if !integrity.verified {
+            return Err(format!("Refusing to mutate tampered ledger: {}", integrity.detail));
+        }
+        let rec = apply_decision_record(&mut ledger, &clean_req, current_epoch_ms())?;
         self.store.save_ledger(root_dir, &ledger)?;
         Ok(rec)
     }

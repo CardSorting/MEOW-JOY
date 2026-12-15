@@ -224,6 +224,51 @@ pub enum TrustCommand {
         /// Render Engineering Engagement Record Markdown directly
         #[arg(long, default_value_t = false)]
         markdown: bool,
+
+        /// Exit non-zero if open findings meet or exceed severity: critical | high | medium | low | none
+        #[arg(long, default_value = "high")]
+        fail_on: String,
+    },
+
+    /// Compare current workspace against persisted external ledger (new/resolved/regressed & §42 triggers)
+    Diff {
+        /// Target repository directory
+        #[arg(default_value = ".")]
+        target: String,
+
+        /// Commission mode for comparison
+        #[arg(long, default_value = "full-audit")]
+        mode: String,
+
+        /// Exit code 1 if new or regressed findings exist (ideal for PR gates)
+        #[arg(long, default_value_t = false)]
+        fail_on_new: bool,
+
+        /// Output JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+
+    /// Run automated 8-point §43 Zenith Review closure gate (ledger integrity, owners, SoD, drift, suppressions)
+    ZenithReview {
+        /// Target repository directory
+        #[arg(default_value = ".")]
+        target: String,
+
+        /// Output JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+
+    /// List registered SEC-xxx security rules, categories, doctrines, and remediations
+    Rules {
+        /// Optional category filter substring (e.g. supply_chain, secret_exposure, agentic)
+        #[arg(long)]
+        category: Option<String>,
+
+        /// Output JSON
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
 
     /// Emit structured Engineering Record (§38), Executive Report (§39), or Sanitized Public Report (§40)

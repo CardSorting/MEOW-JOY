@@ -60,39 +60,49 @@ Execute in strict sequence—never skip discovery because a fix appears obvious:
 ## CLI Quick Reference (`meow-joy trust` & Deployment)
 
 ```bash
-# 1. Run an evidence-first security & integrity scan against ANY repo (saves to external ledger)
-meow-joy trust scan /path/to/repo --mode full-audit --save
+# 1. Run an evidence-first security & integrity scan against ANY repo (saves to tamper-evident external ledger)
+meow-joy trust scan /path/to/repo --mode full-audit --fail-on high --save
 
-# 2. Machine-readable JSON, SARIF 2.1.0, or Markdown reports
+# 2. Machine-readable JSON, SARIF 2.1.0, or Markdown reports + searchable rule catalog
 meow-joy trust scan /path/to/repo --mode supply-chain --format sarif
-meow-joy trust scan /path/to/repo --mode deep-review --format json
+meow-joy trust rules --category supply_chain
 
-# 3. Inspect persistent ledger (findings, decisions, verifications, residual risks)
+# 3. Baseline drift & §42 reassessment-trigger gate (PR-ready: fails only on NEW or REGRESSED findings)
+meow-joy trust diff /path/to/repo --fail-on-new
+
+# 4. Inspect persistent tamper-evident ledger (verifies BLAKE3 hash chain automatically)
 meow-joy trust ledger /path/to/repo
 
-# 4. Record an Evidence-Based Decision Record (EBDR) bound to workspace Merkle root
+# 5. Record an Evidence-Based Decision Record (EBDR §7) bound to workspace Merkle root
 meow-joy trust decide /path/to/repo --id DEC-001 --finding TF-xxxxxxxxxxxx \
   --action remediate --owner security-eng --rationale "Eliminate unsanitized shell interpolation"
 
-# 5. Record independent verification (enforces separation of duties at Level 4+)
+# 6. Record independent verification (enforces §20 separation of duties at Level 4+)
 meow-joy trust verify /path/to/repo --finding TF-xxxxxxxxxxxx --level 4 \
-  --verifier independent-reviewer --evidence "Reproduced exploit pre-fix; regression test passes post-fix" \
-  --reproduced --regression-test "tests/security_cmd_injection.rs" --disposition verified
+  --verifier independent-reviewer --implementer dev-agent --reproduced \
+  --evidence "Reproduced exploit pre-fix; regression test passes post-fix" \
+  --regression-test "tests/security_cmd_injection.rs" --disposition verified
 
-# 6. Emit Engineering Record, Executive Assurance Report, or Sanitized Public Report
+# 7. Run automated 8-point §43 Zenith Review closure gate (ledger integrity, SoD, owners, suppressions, §42 drift)
+meow-joy trust zenith-review /path/to/repo
+
+# 8. Emit Engineering Record (§38), Executive Report (§39), or Sanitized Public Report (§40)
 meow-joy trust report /path/to/repo --audience engineering
 meow-joy trust report /path/to/repo --audience executive
 meow-joy trust report /path/to/repo --audience public
 
-# 7. Deploy this modular skill (+ optional engagement scaffolds) into ANY target repository
+# 9. Deploy this modular skill (+ optional engagement scaffolds & CI snippet) into ANY target repository
 meow-joy trust deploy /path/to/any-repo
 meow-joy trust deploy /path/to/any-repo --scaffold
 
-# 8. Or run the portable end-to-end audit runner
+# 10. Governed inline suppressions (bare ignores without reason are REJECTED and flagged in Zenith Review):
+#     // meow-trust-ignore: SEC-202 reason="Non-security cache key only" owner="@platform-sec"
+
+# 11. Or run the portable end-to-end audit runner
 bash .agents/skills/trust-integrity/scripts/run-trust-audit.sh --target /path/to/repo --mode full-audit
 ```
 
-Via the `meow-joy/v1` NDJSON protocol (`meow-joy serve`), invoke `"trust.scan"`, `"trust.report"`, `"trust.ledger"`, `"trust.verify"`, `"trust.decide"`, `"trust.deploy"`, or `"skills.deploy"`.
+Via the `meow-joy/v1` NDJSON protocol (`meow-joy serve`), invoke `"trust.scan"`, `"trust.diff"`, `"trust.zenith-review"`, `"trust.rules"`, `"trust.report"`, `"trust.ledger"`, `"trust.verify"`, `"trust.decide"`, `"trust.deploy"`, or `"skills.deploy"`.
 
 ## Multi-Agent Delegation Protocol
 

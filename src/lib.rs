@@ -39,8 +39,9 @@ use crate::domain::sweep_models::{
     SweepRollbackReport,
 };
 use crate::domain::trust_models::{
-    EvidenceDecisionRecord, FindingDisposition, SkillDeployReport, TrustLedger, TrustMode,
-    TrustScanReport, VerificationLevel, VerificationRecord,
+    EvidenceDecisionRecord, LedgerIntegrityReport, SkillDeployReport, TrustDecisionRequest,
+    TrustDiffReport, TrustLedger, TrustMode, TrustScanReport, TrustVerifyRequest,
+    VerificationRecord, ZenithReviewReport,
 };
 use crate::domain::trust_rules::SecurityRuleExplanation;
 use crate::domain::visual_docs::{
@@ -464,6 +465,11 @@ pub fn explain_security_rule(code: &str) -> Option<SecurityRuleExplanation> {
     crate::domain::trust_rules::explain_security_rule(code)
 }
 
+/// Lists all registered `SEC-xxx` / `TRUST` security rules (optionally filtered by category).
+pub fn trust_rules(category: Option<&str>) -> Vec<SecurityRuleExplanation> {
+    crate::domain::trust_rules::list_security_rules(category)
+}
+
 /// Runs a TRUST & INTEGRITY — Zenith Edition evidence-first security & integrity scan against `root_dir`.
 pub fn trust_scan(
     root_dir: &str,
@@ -484,6 +490,32 @@ pub fn trust_scan(
     )
 }
 
+/// Compares current workspace against persisted external `TrustLedger` (new, resolved, regressed, §42 triggers).
+pub fn trust_diff(
+    root_dir: &str,
+    mode: TrustMode,
+    state_dir: Option<PathBuf>,
+) -> Result<TrustDiffReport, String> {
+    let scanner = FsTrustScanner::new();
+    let store = FsTrustStore::new(state_dir);
+    TrustEngine::new(&scanner, &store).diff(root_dir, mode)
+}
+
+/// Runs the automated 8-point §43 Zenith Review closure gate against `root_dir`.
+pub fn trust_zenith_review(
+    root_dir: &str,
+    state_dir: Option<PathBuf>,
+) -> Result<ZenithReviewReport, String> {
+    let scanner = FsTrustScanner::new();
+    let store = FsTrustStore::new(state_dir);
+    TrustEngine::new(&scanner, &store).zenith_review(root_dir)
+}
+
+/// Verifies cryptographic tamper-evidence of a persisted `TrustLedger`.
+pub fn trust_verify_ledger_integrity(ledger: &TrustLedger) -> LedgerIntegrityReport {
+    crate::domain::trust_diff::verify_ledger_integrity(ledger)
+}
+
 /// Loads the persisted external TRUST & INTEGRITY engagement ledger for `root_dir`.
 pub fn trust_ledger(root_dir: &str, state_dir: Option<PathBuf>) -> Result<Option<TrustLedger>, String> {
     let scanner = FsTrustScanner::new();
@@ -492,61 +524,25 @@ pub fn trust_ledger(root_dir: &str, state_dir: Option<PathBuf>) -> Result<Option
 }
 
 /// Records a verification entry (Levels 0-5) enforcing §20 Separation of Duties and §22 Assurance Arguments.
-#[allow(clippy::too_many_arguments)]
 pub fn trust_verify(
     root_dir: &str,
-    finding_id: &str,
-    level: VerificationLevel,
-    verifier: &str,
-    implementer: Option<&str>,
-    reproduced_before_fix: bool,
-    evidence_summary: &str,
-    regression_test_ref: Option<String>,
-    disposition: FindingDisposition,
+    req: &TrustVerifyRequest,
     state_dir: Option<PathBuf>,
 ) -> Result<VerificationRecord, String> {
     let scanner = FsTrustScanner::new();
     let store = FsTrustStore::new(state_dir);
-    TrustEngine::new(&scanner, &store).verify_finding(
-        root_dir,
-        finding_id,
-        level,
-        verifier,
-        implementer,
-        reproduced_before_fix,
-        evidence_summary,
-        regression_test_ref,
-        disposition,
-    )
+    TrustEngine::new(&scanner, &store).verify_finding(root_dir, req)
 }
 
 /// Records an Evidence-Based Decision Record (EBDR §7) bound to the workspace Merkle root.
-#[allow(clippy::too_many_arguments)]
 pub fn trust_decide(
     root_dir: &str,
-    decision_id: &str,
-    finding_id: &str,
-    chosen_action: &str,
-    owner: &str,
-    rationale: &str,
-    rejected_alternatives: Vec<String>,
-    validation_requirements: &str,
-    review_conditions: &str,
+    req: &TrustDecisionRequest,
     state_dir: Option<PathBuf>,
 ) -> Result<EvidenceDecisionRecord, String> {
     let scanner = FsTrustScanner::new();
     let store = FsTrustStore::new(state_dir);
-    TrustEngine::new(&scanner, &store).record_decision(
-        root_dir,
-        decision_id,
-        finding_id,
-        chosen_action,
-        owner,
-        rationale,
-        rejected_alternatives,
-        validation_requirements,
-        review_conditions,
-    )
+    TrustEngine::new(&scanner, &store).record_decision(root_dir, req)
 }
 
 /// Writes a rendered trust assurance report to disk atomically (creating parent directories if needed).

@@ -6,8 +6,10 @@
 //! Hard Invariant: Zero `infrastructure` imports; Public reports strictly strip sensitive paths/snippets.
 
 use crate::domain::trust_models::{
-    FindingSeverity, ReportAudience, SkillDeployReport, TrustLedger, TrustScanReport,
+    FindingSeverity, ReportAudience, SkillDeployReport, TrustDiffReport, TrustLedger,
+    TrustScanReport, ZenithReviewReport,
 };
+use crate::domain::trust_rules::SecurityRuleExplanation;
 use serde_json::json;
 
 pub fn format_trust_scan_text(report: &TrustScanReport) -> String {
@@ -463,6 +465,59 @@ pub fn format_skill_deploy_text(report: &SkillDeployReport) -> String {
     }
     for f in &report.skipped_existing_files {
         out.push_str(&format!("  = {f} (preserved; pass --force to overwrite)\n"));
+    }
+    out
+}
+
+pub fn format_trust_diff_text(diff: &TrustDiffReport) -> String {
+    let mut out = format!(
+        "MEOW-JOY TRUST & INTEGRITY Drift Diff ({})\nBaseline: {} -> Current: {} | Ledger Integrity: {}\nNew: {} | Resolved: {} | Regressed (Contradicted): {} | Persistent Open: {} | §42 Triggers: {}\n",
+        diff.root_dir,
+        &diff.baseline_merkle_root[..12.min(diff.baseline_merkle_root.len())],
+        &diff.current_merkle_root[..12.min(diff.current_merkle_root.len())],
+        if diff.ledger_integrity.verified { "VERIFIED" } else { "TAMPERED" },
+        diff.new_findings.len(),
+        diff.resolved_finding_ids.len(),
+        diff.regressed_findings.len(),
+        diff.persistent_open_count,
+        diff.reassessment_triggers.len()
+    );
+    for f in &diff.new_findings {
+        out.push_str(&format!("  + [NEW|{}] {} {}:{} — {}\n", f.severity.as_str(), f.rule_id, f.component, f.line, f.title));
+    }
+    for f in &diff.regressed_findings {
+        out.push_str(&format!("  ! [REGRESSED|{}] {} {}:{} — {}\n", f.severity.as_str(), f.rule_id, f.component, f.line, f.title));
+    }
+    for t in &diff.reassessment_triggers {
+        out.push_str(&format!("  ~ [§42 {}] {} — {}\n", t.trigger_kind, t.asset_path, t.detail));
+    }
+    out
+}
+
+pub fn format_zenith_review_text(rev: &ZenithReviewReport) -> String {
+    let mut out = format!(
+        "MEOW-JOY TRUST & INTEGRITY — §43 Zenith Review ({})\nVerdict: {} | Assurance Ceiling: {} | Merkle: {}\n",
+        rev.root_dir,
+        rev.verdict,
+        rev.achieved_assurance_ceiling.label(),
+        &rev.merkle_root[..16.min(rev.merkle_root.len())]
+    );
+    for c in &rev.checks {
+        out.push_str(&format!("  [{}] {} {} — {}\n", c.status, c.id, c.criterion, c.detail));
+    }
+    if !rev.blocking_reasons.is_empty() {
+        out.push_str("\nBlocking Reasons:\n");
+        for b in &rev.blocking_reasons {
+            out.push_str(&format!("  ! {b}\n"));
+        }
+    }
+    out
+}
+
+pub fn format_trust_rules_text(rules: &[SecurityRuleExplanation]) -> String {
+    let mut out = format!("MEOW-JOY TRUST & INTEGRITY Security Rule Catalog ({} rules)\n", rules.len());
+    for r in rules {
+        out.push_str(&format!("  {:<8} [{:<28}] {}\n", r.code, r.category, r.title));
     }
     out
 }

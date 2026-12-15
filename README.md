@@ -50,9 +50,12 @@ meow-joy explain SPI-115
 meow-joy explain TRUST
 meow-joy explain SEC-001
 
-# TRUST & INTEGRITY — Zenith Assurance security scanning, ledger, verification & skill deployment
-meow-joy trust scan /path/to/any-repo --mode full-audit --save
+# TRUST & INTEGRITY — Zenith Assurance security scanning, drift diff, §43 review, verification & skill deployment
+meow-joy trust scan /path/to/any-repo --mode full-audit --fail-on high --save
 meow-joy trust scan /path/to/any-repo --mode supply-chain --format sarif
+meow-joy trust diff /path/to/any-repo --fail-on-new
+meow-joy trust zenith-review /path/to/any-repo
+meow-joy trust rules --category supply_chain
 meow-joy trust ledger /path/to/any-repo
 meow-joy trust decide /path/to/any-repo --id DEC-001 --finding TF-xxxxxxxxxxxx --action remediate --owner sec-eng --rationale "Remove shell interpolation"
 meow-joy trust verify /path/to/any-repo --finding TF-xxxxxxxxxxxx --level 4 --verifier independent-rev --implementer dev-agent --reproduced --evidence "Reproduced pre-fix; regression test passes"

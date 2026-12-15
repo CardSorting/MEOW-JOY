@@ -55,8 +55,11 @@ else
   "$MEOW_BIN" "${SCAN_ARGS[@]}" || true
 fi
 
-echo "==> [2/3] Running Workspace Engineering Check (Joyzoning + Repo Rot)"
+echo "==> [2/4] Running §43 Automated Zenith Review Gate"
+"$MEOW_BIN" trust zenith-review "$TARGET" || true
+
+echo "==> [3/4] Running Workspace Engineering Check (Joyzoning + Repo Rot)"
 "$MEOW_BIN" check "$TARGET" --rot --format compact || true
 
-echo "==> [3/3] Running Documentation Sovereignty Check"
+echo "==> [4/4] Running Documentation Sovereignty Check"
 "$MEOW_BIN" docs-check "$TARGET" || true

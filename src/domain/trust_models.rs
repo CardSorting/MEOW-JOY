@@ -6,7 +6,9 @@
 //! Hard Invariant: 0% I/O.
 
 use crate::plumbing::security_scanner::{DiscoveredAssetKind, FileSurfaceSignals, RawSecuritySignal};
+use crate::plumbing::trust_manifests::InlineSuppression;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -250,6 +252,66 @@ impl ReportAudience {
     }
 }
 
+/// Configurable CI failure threshold (industry standard: trivy/semgrep `--fail-on`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FailOnSeverity {
+    Critical,
+    High,
+    Medium,
+    Low,
+    None,
+}
+
+impl FailOnSeverity {
+    pub fn from_str_name(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "critical" => Some(Self::Critical),
+            "high" => Some(Self::High),
+            "medium" => Some(Self::Medium),
+            "low" => Some(Self::Low),
+            "none" | "off" => Some(Self::None),
+            _ => None,
+        }
+    }
+
+    pub fn triggers_on(&self, sev: FindingSeverity) -> bool {
+        match self {
+            Self::Critical => matches!(sev, FindingSeverity::Critical),
+            Self::High => matches!(sev, FindingSeverity::Critical | FindingSeverity::High),
+            Self::Medium => matches!(sev, FindingSeverity::Critical | FindingSeverity::High | FindingSeverity::Medium),
+            Self::Low => matches!(sev, FindingSeverity::Critical | FindingSeverity::High | FindingSeverity::Medium | FindingSeverity::Low),
+            Self::None => false,
+        }
+    }
+}
+
+/// Typed request for recording independent verification (§20-§22).
+#[derive(Debug, Clone)]
+pub struct TrustVerifyRequest {
+    pub finding_id: String,
+    pub level: VerificationLevel,
+    pub verifier: String,
+    pub implementer: Option<String>,
+    pub reproduced_before_fix: bool,
+    pub evidence_summary: String,
+    pub regression_test_ref: Option<String>,
+    pub disposition: FindingDisposition,
+}
+
+/// Typed request for recording an Evidence-Based Decision Record (EBDR §7).
+#[derive(Debug, Clone)]
+pub struct TrustDecisionRequest {
+    pub decision_id: String,
+    pub finding_id: String,
+    pub chosen_action: String,
+    pub owner: String,
+    pub rationale: String,
+    pub rejected_alternatives: Vec<String>,
+    pub validation_requirements: String,
+    pub review_conditions: String,
+}
+
 /// Raw filesystem snapshot returned by `ITrustScanner` (Infrastructure -> Core/Domain).
 #[derive(Debug, Clone)]
 pub struct TrustWorkspaceSnapshot {
@@ -260,10 +322,13 @@ pub struct TrustWorkspaceSnapshot {
     pub files_skipped_excluded: usize,
     pub files_skipped_binary: usize,
     pub files_skipped_oversized: usize,
+    pub files_skipped_symlinks: usize,
     pub files_inaccessible: usize,
+    pub codeowners_source: Option<String>,
     pub asset_entries: Vec<AssetInventoryEntry>,
     pub surface_signals: Vec<(String, FileSurfaceSignals)>,
     pub raw_signals: Vec<RawSecuritySignal>,
+    pub inline_suppressions: Vec<InlineSuppression>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -304,7 +369,11 @@ pub struct CoverageStatement {
     pub files_skipped_excluded: usize,
     pub files_skipped_binary: usize,
     pub files_skipped_oversized: usize,
+    #[serde(default)]
+    pub files_skipped_symlinks: usize,
     pub files_inaccessible: usize,
+    #[serde(default)]
+    pub codeowners_source: Option<String>,
     pub inspected_scopes: Vec<String>,
     pub not_inspected: Vec<String>,
     pub inaccessible_boundaries: Vec<String>,
@@ -465,8 +534,80 @@ pub struct CompletenessArgument {
     pub reassessment_triggers: Vec<String>,
 }
 
+/// Append-only tamper-evident audit event chained into `TrustLedger`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerAuditEvent {
+    pub sequence: u64,
+    pub timestamp_ms: u64,
+    pub event_type: String,
+    pub merkle_root: String,
+    pub summary: String,
+    pub prev_chain_hash: String,
+    pub chain_hash: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerIntegrityReport {
+    pub verified: bool,
+    pub revision: u64,
+    pub expected_chain_hash: String,
+    pub stored_chain_hash: String,
+    pub audit_events_count: usize,
+    pub detail: String,
+}
+
+/// Part XIV §42 — Detected boundary/dependency drift triggering targeted reassessment.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReassessmentTrigger {
+    pub asset_path: String,
+    pub trigger_kind: String,
+    pub detail: String,
+}
+
+/// Comparison between current workspace scan and persisted external `TrustLedger`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustDiffReport {
+    pub root_dir: String,
+    pub baseline_merkle_root: String,
+    pub current_merkle_root: String,
+    pub ledger_integrity: LedgerIntegrityReport,
+    pub new_findings: Vec<TrustFinding>,
+    pub resolved_finding_ids: Vec<String>,
+    pub regressed_findings: Vec<TrustFinding>,
+    pub persistent_open_count: usize,
+    pub reassessment_triggers: Vec<ReassessmentTrigger>,
+    pub has_regressions_or_new: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZenithReviewCheck {
+    pub id: String,
+    pub criterion: String,
+    pub status: String, // "PASS" | "WARN" | "BLOCK"
+    pub detail: String,
+}
+
+/// Part XIV §43 — Automated final adversarial self-challenge before engagement closure.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZenithReviewReport {
+    pub root_dir: String,
+    pub merkle_root: String,
+    pub verdict: String, // "READY_QUALIFIED" | "ACTION_REQUIRED" | "BLOCKED"
+    pub achieved_assurance_ceiling: VerificationLevel,
+    pub ledger_integrity: Option<LedgerIntegrityReport>,
+    pub checks: Vec<ZenithReviewCheck>,
+    pub blocking_reasons: Vec<String>,
+    pub reassessment_triggers: Vec<ReassessmentTrigger>,
+}
+
 /// Persistent external engagement ledger (`~/.local/state/meow-joy/trust/repo-<hash>/ledger.json`).
-/// Enforces No Duplicate Work, history preservation, and Separation of Duties.
+/// Enforces No Duplicate Work, tamper-evident history preservation, and Separation of Duties.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustLedger {
@@ -474,10 +615,18 @@ pub struct TrustLedger {
     pub root_dir: String,
     pub last_merkle_root: String,
     pub updated_at_ms: u64,
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub ledger_chain_hash: String,
+    #[serde(default)]
+    pub tracked_critical_assets: BTreeMap<String, String>,
     pub engagement_ids: Vec<String>,
     pub findings: Vec<TrustFinding>,
     pub decisions: Vec<EvidenceDecisionRecord>,
     pub verifications: Vec<VerificationRecord>,
+    #[serde(default)]
+    pub audit_log: Vec<LedgerAuditEvent>,
 }
 
 /// Complete output of `meow-joy trust scan`.
@@ -501,9 +650,13 @@ pub struct TrustScanReport {
     pub threat_model: Vec<ThreatDimensionSummary>,
     pub failure_modes: Vec<FailureModeEntry>,
     pub findings: Vec<TrustFinding>,
+    #[serde(default)]
+    pub suppressions: Vec<InlineSuppression>,
     pub root_cause_groups: Vec<SystemicRootCauseGroup>,
     pub scorecard: Vec<ScorecardIndicator>,
     pub completeness: CompletenessArgument,
+    #[serde(default)]
+    pub ledger_integrity: Option<LedgerIntegrityReport>,
     pub ledger_saved: bool,
     pub duration_ms: f64,
 }

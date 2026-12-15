@@ -109,19 +109,25 @@ pub fn build_coverage_statement(
         format!("{} excluded build/vendor/git artifact(s)", snapshot.files_skipped_excluded),
         format!("{} binary or non-UTF-8 file(s)", snapshot.files_skipped_binary),
         format!("{} oversized file(s) above static scan ceiling", snapshot.files_skipped_oversized),
+        format!("{} symlink(s) not traversed (escape-checked)", snapshot.files_skipped_symlinks),
         "Transitive third-party dependency source trees (node_modules, cargo registry, site-packages)".to_string(),
     ];
     if !scope_filter.is_empty() {
         not_inspected.push("Repository files outside the explicit --scope filter".to_string());
     }
-    let (inaccessible_boundaries, inferred_elements, unknowns) = static_inaccessible_and_unknowns(discovery);
+    let (inaccessible_boundaries, mut inferred_elements, unknowns) = static_inaccessible_and_unknowns(discovery);
+    if let Some(ref co) = snapshot.codeowners_source {
+        inferred_elements.push(format!("Asset ownership resolved from `{co}` where matching patterns exist"));
+    }
     CoverageStatement {
         assessment_boundary: boundary,
         files_inspected: snapshot.files_inspected,
         files_skipped_excluded: snapshot.files_skipped_excluded,
         files_skipped_binary: snapshot.files_skipped_binary,
         files_skipped_oversized: snapshot.files_skipped_oversized,
+        files_skipped_symlinks: snapshot.files_skipped_symlinks,
         files_inaccessible: snapshot.files_inaccessible,
+        codeowners_source: snapshot.codeowners_source.clone(),
         inspected_scopes,
         not_inspected,
         inaccessible_boundaries,

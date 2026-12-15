@@ -11,7 +11,8 @@ pub use crate::domain::protocol_models::{
 use crate::domain::hygiene_models::{HygieneSchedulePolicy, HygieneSweepMode};
 use crate::domain::models::{AuditOptions, Theme, ZenithPolicy};
 use crate::domain::trust_models::{
-    FindingDisposition, ReportAudience, TrustMode, VerificationLevel,
+    FindingDisposition, ReportAudience, TrustDecisionRequest, TrustMode, TrustVerifyRequest,
+    VerificationLevel,
 };
 use crate::domain::visual_docs::{VisualPlateSpec, VisualTheme};
 use crate::ui::arch_formatters::{
@@ -24,8 +25,9 @@ use crate::ui::formatters::{
     format_visual_plan_text, format_visual_render_text, format_visual_sweep_text,
 };
 use crate::ui::trust_formatters::{
-    format_skill_deploy_text, format_trust_ledger_text, format_trust_report_markdown,
-    format_trust_scan_compact,
+    format_skill_deploy_text, format_trust_diff_text, format_trust_ledger_text,
+    format_trust_report_markdown, format_trust_rules_text, format_trust_scan_compact,
+    format_zenith_review_text,
 };
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
@@ -48,6 +50,9 @@ pub const SUPPORTED_METHODS: &[&str] = &[
     "skills.get",
     "skills.deploy",
     "trust.scan",
+    "trust.diff",
+    "trust.zenith-review",
+    "trust.rules",
     "trust.report",
     "trust.ledger",
     "trust.verify",
@@ -224,29 +229,46 @@ fn dispatch_trust_method(
             let text = ledger.as_ref().map(format_trust_ledger_text).unwrap_or_default();
             Ok(json!({ "ledger": ledger, "text": text }))
         }
+        "trust.diff" => {
+            let mode = TrustMode::from_str_name(param_str(p, &["mode"]).unwrap_or("full-audit"))
+                .ok_or_else(|| ("INVALID_PARAMS".to_string(), "Invalid trust mode".to_string()))?;
+            let diff = crate::trust_diff(&root, mode, state_dir).map_err(|e| ("TRUST_ERROR".to_string(), e))?;
+            Ok(json!({ "diff": diff, "text": format_trust_diff_text(&diff) }))
+        }
+        "trust.zenith-review" => {
+            let rev = crate::trust_zenith_review(&root, state_dir).map_err(|e| ("TRUST_ERROR".to_string(), e))?;
+            Ok(json!({ "review": rev, "text": format_zenith_review_text(&rev) }))
+        }
+        "trust.rules" => {
+            let rules = crate::trust_rules(param_str(p, &["category"]));
+            Ok(json!({ "count": rules.len(), "rules": rules, "text": format_trust_rules_text(&rules) }))
+        }
         "trust.verify" => {
-            let finding = param_str(p, &["finding", "findingId"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'finding'".to_string()))?;
-            let level = p.get("level").and_then(Value::as_u64).and_then(|v| VerificationLevel::from_u8(v as u8))
-                .ok_or_else(|| ("INVALID_PARAMS".to_string(), "Invalid 'level' (0..=5)".to_string()))?;
-            let verifier = param_str(p, &["verifier"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'verifier'".to_string()))?;
-            let disp = FindingDisposition::from_str_name(param_str(p, &["disposition"]).unwrap_or("verified"))
-                .ok_or_else(|| ("INVALID_PARAMS".to_string(), "Invalid 'disposition'".to_string()))?;
-            let rec = crate::trust_verify(
-                &root, finding, level, verifier, param_str(p, &["implementer"]),
-                p.get("reproduced").and_then(Value::as_bool).unwrap_or(false),
-                param_str(p, &["evidence"]).unwrap_or(""),
-                param_str(p, &["regressionTest"]).map(String::from), disp, state_dir,
-            ).map_err(|e| ("TRUST_ERROR".to_string(), e))?;
+            let req = TrustVerifyRequest {
+                finding_id: param_str(p, &["finding", "findingId"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'finding'".to_string()))?.to_string(),
+                level: p.get("level").and_then(Value::as_u64).and_then(|v| VerificationLevel::from_u8(v as u8)).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Invalid 'level' (0..=5)".to_string()))?,
+                verifier: param_str(p, &["verifier"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'verifier'".to_string()))?.to_string(),
+                implementer: param_str(p, &["implementer"]).map(String::from),
+                reproduced_before_fix: p.get("reproduced").and_then(Value::as_bool).unwrap_or(false),
+                evidence_summary: param_str(p, &["evidence"]).unwrap_or("").to_string(),
+                regression_test_ref: param_str(p, &["regressionTest"]).map(String::from),
+                disposition: FindingDisposition::from_str_name(param_str(p, &["disposition"]).unwrap_or("verified")).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Invalid 'disposition'".to_string()))?,
+            };
+            let rec = crate::trust_verify(&root, &req, state_dir).map_err(|e| ("TRUST_ERROR".to_string(), e))?;
             Ok(json!({ "verification": rec }))
         }
         _ => {
-            let id = param_str(p, &["id", "decisionId"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'id'".to_string()))?;
-            let finding = param_str(p, &["finding", "findingId"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'finding'".to_string()))?;
-            let action = param_str(p, &["action"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'action'".to_string()))?;
-            let owner = param_str(p, &["owner"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'owner'".to_string()))?;
-            let rationale = param_str(p, &["rationale"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'rationale'".to_string()))?;
-            let rec = crate::trust_decide(&root, id, finding, action, owner, rationale, Vec::new(), "", "", state_dir)
-                .map_err(|e| ("TRUST_ERROR".to_string(), e))?;
+            let req = TrustDecisionRequest {
+                decision_id: param_str(p, &["id", "decisionId"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'id'".to_string()))?.to_string(),
+                finding_id: param_str(p, &["finding", "findingId"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'finding'".to_string()))?.to_string(),
+                chosen_action: param_str(p, &["action"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'action'".to_string()))?.to_string(),
+                owner: param_str(p, &["owner"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'owner'".to_string()))?.to_string(),
+                rationale: param_str(p, &["rationale"]).ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'rationale'".to_string()))?.to_string(),
+                rejected_alternatives: Vec::new(),
+                validation_requirements: String::new(),
+                review_conditions: String::new(),
+            };
+            let rec = crate::trust_decide(&root, &req, state_dir).map_err(|e| ("TRUST_ERROR".to_string(), e))?;
             Ok(json!({ "decision": rec }))
         }
     }
@@ -312,13 +334,9 @@ fn dispatch_inner(req: &ProtocolRequest) -> Result<Value, (String, String)> {
             let text = doc.content.clone();
             Ok(json!({ "skill": doc, "text": text }))
         }
-        "skills.deploy"
-        | "trust.deploy"
-        | "trust.scan"
-        | "trust.report"
-        | "trust.ledger"
-        | "trust.verify"
-        | "trust.decide" => dispatch_trust_method(req.method.trim(), p, state_dir),
+        "skills.deploy" | "trust.deploy" | "trust.scan" | "trust.diff"
+        | "trust.zenith-review" | "trust.rules" | "trust.report" | "trust.ledger"
+        | "trust.verify" | "trust.decide" => dispatch_trust_method(req.method.trim(), p, state_dir),
         "shutdown" => Ok(json!({ "shutdown": true })),
         "explain" => {
             let code = param_str(p, &["code", "query"]).ok_or_else(|| {

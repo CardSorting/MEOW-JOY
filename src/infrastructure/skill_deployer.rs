@@ -5,6 +5,7 @@
 
 use crate::domain::interfaces::ISkillDeployer;
 use crate::domain::trust_models::SkillDeployReport;
+use crate::infrastructure::workspace_fs::{atomic_write_file_raw, canonicalize_best_effort_checked};
 use crate::plumbing::bundled_skills::{get_bundled_skill, list_bundled_skills};
 use std::fs;
 use std::path::{Component, Path};
@@ -42,15 +43,23 @@ fn write_if_allowed(
 ) -> Result<(), String> {
     validate_safe_rel(rel)?;
     let full = root.join(rel);
-    if full.exists() && !force {
-        skipped.push(rel.to_string());
-        return Ok(());
+    // Refuse pre-existing symlinks or parent symlink escapes even when `--force` is set!
+    if let Ok(meta) = fs::symlink_metadata(&full) {
+        if meta.file_type().is_symlink() {
+            return Err(format!("Refusing to deploy over symlink `{rel}`"));
+        }
+        if !force {
+            skipped.push(rel.to_string());
+            return Ok(());
+        }
     }
-    if let Some(parent) = full.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create directory {parent:?}: {e}"))?;
+    let resolved = canonicalize_best_effort_checked(&full)?;
+    if !resolved.starts_with(root) {
+        return Err(format!(
+            "Refusing to deploy `{rel}`: resolved path escapes target root"
+        ));
     }
-    fs::write(&full, content).map_err(|e| format!("Failed to write {full:?}: {e}"))?;
+    atomic_write_file_raw(&full, content.as_bytes())?;
     #[cfg(unix)]
     if executable {
         use std::os::unix::fs::PermissionsExt;

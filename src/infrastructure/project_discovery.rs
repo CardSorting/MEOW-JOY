@@ -10,10 +10,7 @@ use serde_json::{json, Value};
 use std::net::{SocketAddr, TcpListener as StdTcpListener};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-
-static CUSTOM_CFG_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomRunTarget {
@@ -87,20 +84,13 @@ pub fn load_persisted_custom_target(workspace_root: &Path) -> Option<CustomRunTa
     serde_json::from_str(&raw).ok()
 }
 
-/// Atomically persists a custom run target using a unique PID+sequence temp file (race-free).
+/// Atomically persists a custom run target via shared `state_io::write_bytes_atomic` (cleans up temp on error).
 pub fn save_persisted_custom_target(workspace_root: &Path, target: &CustomRunTarget) {
     let Some(path) = custom_config_path(workspace_root) else {
         return;
     };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     if let Ok(serialized) = serde_json::to_string_pretty(target) {
-        let seq = CUSTOM_CFG_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = path.with_extension(format!("json.tmp.{}.{seq}", std::process::id()));
-        if std::fs::write(&tmp, serialized).is_ok() && std::fs::rename(&tmp, &path).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
+        let _ = crate::infrastructure::state_io::write_bytes_atomic(&path, serialized.as_bytes());
     }
 }
 

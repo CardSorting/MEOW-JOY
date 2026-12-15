@@ -59,8 +59,19 @@ impl<'a, S: ITrustScanner, T: ITrustStore> TrustEngine<'a, S, T> {
             save_ledger,
         );
         if save_ledger {
-            let merged = merge_into_ledger(existing_ledger, &report, &snapshot);
-            self.store.save_ledger(&snapshot.root_dir, &merged)?;
+            let mut merged_report = report.clone();
+            self.store.update_ledger(&snapshot.root_dir, &mut |latest| {
+                if let Some(ref l) = latest {
+                    let li = verify_ledger_integrity(l);
+                    if !li.verified {
+                        return Err(format!("Refusing to overwrite tampered ledger: {}", li.detail));
+                    }
+                }
+                let updated = merge_into_ledger(latest, &merged_report, &snapshot);
+                merged_report.ledger_integrity = Some(verify_ledger_integrity(&updated));
+                Ok(updated)
+            })?;
+            return Ok(merged_report);
         }
         Ok(report)
     }
@@ -112,16 +123,20 @@ impl<'a, S: ITrustScanner, T: ITrustStore> TrustEngine<'a, S, T> {
         root_dir: &str,
         req: &TrustVerifyRequest,
     ) -> Result<VerificationRecord, String> {
-        let mut ledger = self.store.load_ledger(root_dir)?.ok_or_else(|| {
-            format!("No persisted trust ledger for `{root_dir}`; run `meow-joy trust scan {root_dir} --save` first.")
+        let mut recorded: Option<VerificationRecord> = None;
+        self.store.update_ledger(root_dir, &mut |existing| {
+            let mut ledger = existing.ok_or_else(|| {
+                format!("No persisted trust ledger for `{root_dir}`; run `meow-joy trust scan {root_dir} --save` first.")
+            })?;
+            let integrity = verify_ledger_integrity(&ledger);
+            if !integrity.verified {
+                return Err(format!("Refusing to mutate tampered ledger: {}", integrity.detail));
+            }
+            let rec = apply_verification_record(&mut ledger, req, current_epoch_ms())?;
+            recorded = Some(rec);
+            Ok(ledger)
         })?;
-        let integrity = verify_ledger_integrity(&ledger);
-        if !integrity.verified {
-            return Err(format!("Refusing to mutate tampered ledger: {}", integrity.detail));
-        }
-        let rec = apply_verification_record(&mut ledger, req, current_epoch_ms())?;
-        self.store.save_ledger(root_dir, &ledger)?;
-        Ok(rec)
+        recorded.ok_or_else(|| "Verification failed to persist".to_string())
     }
 
     pub fn record_decision(
@@ -131,16 +146,20 @@ impl<'a, S: ITrustScanner, T: ITrustStore> TrustEngine<'a, S, T> {
     ) -> Result<EvidenceDecisionRecord, String> {
         let mut clean_req = req.clone();
         clean_req.decision_id = validate_engagement_id(&req.decision_id)?;
-        let mut ledger = self.store.load_ledger(root_dir)?.ok_or_else(|| {
-            format!("No persisted trust ledger for `{root_dir}`; run `meow-joy trust scan {root_dir} --save` first.")
+        let mut recorded: Option<EvidenceDecisionRecord> = None;
+        self.store.update_ledger(root_dir, &mut |existing| {
+            let mut ledger = existing.ok_or_else(|| {
+                format!("No persisted trust ledger for `{root_dir}`; run `meow-joy trust scan {root_dir} --save` first.")
+            })?;
+            let integrity = verify_ledger_integrity(&ledger);
+            if !integrity.verified {
+                return Err(format!("Refusing to mutate tampered ledger: {}", integrity.detail));
+            }
+            let rec = apply_decision_record(&mut ledger, &clean_req, current_epoch_ms())?;
+            recorded = Some(rec);
+            Ok(ledger)
         })?;
-        let integrity = verify_ledger_integrity(&ledger);
-        if !integrity.verified {
-            return Err(format!("Refusing to mutate tampered ledger: {}", integrity.detail));
-        }
-        let rec = apply_decision_record(&mut ledger, &clean_req, current_epoch_ms())?;
-        self.store.save_ledger(root_dir, &ledger)?;
-        Ok(rec)
+        recorded.ok_or_else(|| "Decision failed to persist".to_string())
     }
 }
 

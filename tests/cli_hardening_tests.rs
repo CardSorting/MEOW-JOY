@@ -7,6 +7,7 @@
 
 use meow_joy::domain::arch_models::RemediationDecision;
 use meow_joy::domain::interfaces::{IArchBaselineStore, IWorkspaceScanner};
+use meow_joy::domain::trust_models::{FindingSeverity, TrustDecisionRequest, TrustMode};
 use meow_joy::infrastructure::arch_store::FsArchBaselineStore;
 use meow_joy::infrastructure::fs_scanner::FsWorkspaceScanner;
 use meow_joy::protocol::{dispatch_request, ProtocolRequest};
@@ -193,4 +194,107 @@ fn cli_init_and_docs_fail_closed_confinement_contract() {
     assert!(meow_joy::trust_verify_ledger_integrity(&ledger).verified);
     assert!(!root.join("ledger.json").exists());
     assert!(!root.join(".meow-state").exists());
+}
+
+#[test]
+fn skill_deployer_refuses_symlink_overwrite_even_with_force() {
+    let ws = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let victim = outside.path().join("host_file.txt");
+    fs::write(&victim, "DO_NOT_OVERWRITE\n").unwrap();
+
+    #[cfg(unix)]
+    {
+        let skill_dir = ws.path().join(".agents/skills/trust-integrity");
+        fs::create_dir_all(&skill_dir).unwrap();
+        std::os::unix::fs::symlink(&victim, skill_dir.join("SKILL.md")).unwrap();
+
+        let res = meow_joy::skills_deploy(
+            ws.path().to_str().unwrap(),
+            &["trust-integrity".to_string()],
+            false,
+            true, // --force MUST STILL refuse symlink overwrite!
+        );
+        assert!(res.is_err(), "deploy --force must refuse overwriting symlink");
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "DO_NOT_OVERWRITE\n");
+    }
+}
+
+#[test]
+fn concurrent_trust_decisions_stay_linearizable_with_valid_blake3_chain() {
+    let ws = TempDir::new().unwrap();
+    let state = TempDir::new().unwrap();
+    let root_s = ws.path().to_str().unwrap().to_string();
+    write_rel(ws.path(), "src/app.js", "const x = eval(input);\n");
+
+    let scan = meow_joy::trust_scan(
+        &root_s,
+        TrustMode::FullAudit,
+        &[],
+        true,
+        Some("eng-conc"),
+        Some(state.path().to_path_buf()),
+    )
+    .unwrap();
+    let finding_id = scan.findings.iter().find(|f| f.rule_id == "SEC-101").unwrap().id.clone();
+
+    let mut handles = Vec::new();
+    for i in 0..8 {
+        let r = root_s.clone();
+        let fid = finding_id.clone();
+        let st = state.path().to_path_buf();
+        handles.push(std::thread::spawn(move || {
+            meow_joy::trust_decide(
+                &r,
+                &TrustDecisionRequest {
+                    decision_id: format!("DEC-{i:03}"),
+                    finding_id: fid,
+                    chosen_action: "remediate".to_string(),
+                    owner: format!("owner-{i}"),
+                    rationale: format!("concurrent rationale {i}"),
+                    rejected_alternatives: Vec::new(),
+                    validation_requirements: String::new(),
+                    review_conditions: String::new(),
+                },
+                Some(st),
+            )
+            .unwrap();
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let ledger = meow_joy::trust_ledger(&root_s, Some(state.path().to_path_buf()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(ledger.decisions.len(), 8, "all 8 concurrent trust decisions must be preserved");
+    assert_eq!(ledger.audit_log.len(), 9, "1 scan + 8 decisions = 9 chained audit events");
+    let integrity = meow_joy::trust_verify_ledger_integrity(&ledger);
+    assert!(integrity.verified, "BLAKE3 chain must stay 100% intact under concurrency: {}", integrity.detail);
+}
+
+#[test]
+fn git_tracked_dotenv_stays_critical_even_when_listed_in_gitignore() {
+    let ws = TempDir::new().unwrap();
+    let state = TempDir::new().unwrap();
+    let root = ws.path();
+    let root_s = root.to_str().unwrap();
+
+    // Initialize real git repo, stage .env FIRST, then add .env to .gitignore afterward
+    let init_ok = Command::new("git").args(["init", "-q"]).current_dir(root).status().is_ok_and(|s| s.success());
+    if !init_ok {
+        return;
+    }
+    write_rel(root, ".env", "PROD_SECRET=1234567890abcdef\n");
+    let _ = Command::new("git").args(["add", "-f", ".env"]).current_dir(root).status();
+    write_rel(root, ".gitignore", ".env\n");
+
+    let report = meow_joy::trust_scan(root_s, TrustMode::FullAudit, &[], false, None, Some(state.path().to_path_buf())).unwrap();
+    let env_finding = report.findings.iter().find(|f| f.rule_id == "SEC-002").expect("SEC-002 must fire");
+    assert_eq!(
+        env_finding.severity,
+        FindingSeverity::Critical,
+        "git-tracked .env must remain Critical even if .gitignore later mentions .env"
+    );
 }

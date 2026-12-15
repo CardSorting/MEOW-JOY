@@ -86,9 +86,15 @@ pub trait ITrustScanner: Send + Sync {
 }
 
 /// Port for persistent external TRUST & INTEGRITY engagement ledger storage (zero target-repo pollution).
+/// `update_ledger` holds a single exclusive lock across the entire read-modify-write cycle.
 pub trait ITrustStore: Send + Sync {
     fn load_ledger(&self, root_dir: &str) -> Result<Option<TrustLedger>, String>;
     fn save_ledger(&self, root_dir: &str, ledger: &TrustLedger) -> Result<(), String>;
+    fn update_ledger(
+        &self,
+        root_dir: &str,
+        mutate: &mut dyn FnMut(Option<TrustLedger>) -> Result<TrustLedger, String>,
+    ) -> Result<TrustLedger, String>;
 }
 
 /// Port for deploying bundled MEOW-JOY agent skills and engagement scaffolds into any target repository.

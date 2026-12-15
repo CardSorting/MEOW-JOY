@@ -137,3 +137,30 @@ where
     write_bytes_atomic(target, encoded.as_bytes())?;
     Ok(state)
 }
+
+/// Performs an atomic read-modify-write update on an optional JSON file under a single exclusive `fs2` lock.
+pub fn locked_update_optional_json<T, F>(
+    target: &Path,
+    lock_path: &Path,
+    mutate: F,
+) -> Result<T, String>
+where
+    T: DeserializeOwned + Serialize,
+    F: FnOnce(Option<T>) -> Result<T, String>,
+{
+    let _lock = acquire_lock(lock_path, true)?;
+    let existing = if target.exists() {
+        let raw = fs::read_to_string(target)
+            .map_err(|e| format!("Failed to read state file {target:?}: {e}"))?;
+        let parsed = serde_json::from_str::<T>(&raw)
+            .map_err(|e| format!("Corrupt JSON state file {target:?}: {e}"))?;
+        Some(parsed)
+    } else {
+        None
+    };
+    let next = mutate(existing)?;
+    let encoded = serde_json::to_string_pretty(&next)
+        .map_err(|e| format!("Failed to serialize updated JSON state: {e}"))?;
+    write_bytes_atomic(target, encoded.as_bytes())?;
+    Ok(next)
+}

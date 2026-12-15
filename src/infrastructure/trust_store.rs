@@ -9,11 +9,14 @@
 
 use crate::domain::interfaces::{ITrustScanner, ITrustStore};
 use crate::domain::trust_models::{AssetInventoryEntry, TrustLedger, TrustWorkspaceSnapshot};
+use crate::infrastructure::hygiene_ops::batch_tracked_git_paths;
 use crate::infrastructure::state_io::{
-    default_state_subdir, locked_read_json, locked_write_json, write_bytes_atomic,
+    default_state_subdir, locked_read_json, locked_update_optional_json, locked_write_json,
+    write_bytes_atomic,
 };
 use crate::plumbing::path_utils::{matches_glob_pattern, normalize_slashes};
 use crate::plumbing::rot_healer::blake3_hex;
+use crate::plumbing::secret_redactor::{CredentialDenyScope, DeterministicSecretRedactor};
 use crate::plumbing::security_scanner::{
     classify_asset_kind, detect_ecosystem, extract_surface_signals, scan_file_security,
     scan_sensitive_path_signal, DiscoveredAssetKind, FileSurfaceSignals, RawSecuritySignal,
@@ -24,6 +27,7 @@ use crate::plumbing::trust_manifests::{
 };
 use ignore::WalkBuilder;
 use rayon::prelude::*;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -175,20 +179,28 @@ fn collect_walk_candidates(canon_root: &Path) -> WalkSummary {
     summary
 }
 
+struct ScanCtx<'a> {
+    codeowners: &'a [CodeOwnerRule],
+    gitignore: &'a [String],
+    tracked_sensitive: &'a HashSet<String>,
+    skipped_binary: &'a AtomicUsize,
+    read_errors: &'a AtomicUsize,
+}
+
 fn inspect_single_file(
     abs_path: &Path,
     rel: String,
     len: u64,
-    codeowners: &[CodeOwnerRule],
-    gitignore: &[String],
-    skipped_binary: &AtomicUsize,
-    read_errors: &AtomicUsize,
+    ctx: &ScanCtx<'_>,
 ) -> Option<PerFileResult> {
     let kind = classify_asset_kind(&rel);
     let eco = detect_ecosystem(&rel).map(String::from);
-    let owner = resolve_codeowner(&rel, codeowners).unwrap_or_else(|| "Unknown".to_string());
+    let owner = resolve_codeowner(&rel, ctx.codeowners).unwrap_or_else(|| "Unknown".to_string());
 
-    if let Some(sens_sig) = scan_sensitive_path_signal(&rel, matches_gitignore(&rel, gitignore)) {
+    // A file is considered safely local-ignored ONLY if it is in .gitignore AND NOT tracked in Git!
+    let is_safely_ignored =
+        matches_gitignore(&rel, ctx.gitignore) && !ctx.tracked_sensitive.contains(&rel);
+    if let Some(sens_sig) = scan_sensitive_path_signal(&rel, is_safely_ignored) {
         let meta_hash = blake3_hex(format!("sensitive:{rel}:{len}").as_bytes());
         return Some(PerFileResult {
             asset: AssetInventoryEntry {
@@ -207,15 +219,15 @@ fn inspect_single_file(
     }
 
     let Ok(bytes) = fs::read(abs_path) else {
-        read_errors.fetch_add(1, Ordering::Relaxed);
+        ctx.read_errors.fetch_add(1, Ordering::Relaxed);
         return None;
     };
     if bytes.iter().take(1024).any(|&b| b == 0) {
-        skipped_binary.fetch_add(1, Ordering::Relaxed);
+        ctx.skipped_binary.fetch_add(1, Ordering::Relaxed);
         return None;
     }
     let Ok(content) = String::from_utf8(bytes) else {
-        skipped_binary.fetch_add(1, Ordering::Relaxed);
+        ctx.skipped_binary.fetch_add(1, Ordering::Relaxed);
         return None;
     };
 
@@ -265,23 +277,38 @@ impl ITrustScanner for FsTrustScanner {
         let (codeowners_source, codeowners) = load_codeowners(&canon_root);
         let gitignore = load_gitignore_patterns(&canon_root);
         let walk = collect_walk_candidates(&canon_root);
+        // Zero-overhead git ls-files check ONLY when sensitive credential paths actually exist
+        let sensitive_candidates: Vec<String> = walk
+            .candidates
+            .iter()
+            .filter(|(_, rel, _)| {
+                DeterministicSecretRedactor::classify_sensitive_path(
+                    rel,
+                    CredentialDenyScope::ModelContext,
+                )
+                .is_some()
+            })
+            .map(|(_, rel, _)| rel.clone())
+            .collect();
+        let tracked_sensitive = if sensitive_candidates.is_empty() {
+            HashSet::new()
+        } else {
+            batch_tracked_git_paths(&canon_root, &sensitive_candidates)
+        };
         let skipped_binary = AtomicUsize::new(0);
         let read_errors = AtomicUsize::new(0);
+        let ctx = ScanCtx {
+            codeowners: &codeowners,
+            gitignore: &gitignore,
+            tracked_sensitive: &tracked_sensitive,
+            skipped_binary: &skipped_binary,
+            read_errors: &read_errors,
+        };
 
         let mut per_file: Vec<PerFileResult> = walk
             .candidates
             .into_par_iter()
-            .filter_map(|(abs, rel, len)| {
-                inspect_single_file(
-                    &abs,
-                    rel,
-                    len,
-                    &codeowners,
-                    &gitignore,
-                    &skipped_binary,
-                    &read_errors,
-                )
-            })
+            .filter_map(|(abs, rel, len)| inspect_single_file(&abs, rel, len, &ctx))
             .collect();
         per_file.sort_by(|a, b| a.asset.path.cmp(&b.asset.path));
 
@@ -357,6 +384,15 @@ impl ITrustStore for FsTrustStore {
     fn save_ledger(&self, root_dir: &str, ledger: &TrustLedger) -> Result<(), String> {
         let dir = self.repo_dir(root_dir);
         locked_write_json(&dir.join("ledger.json"), &dir.join("ledger.lock"), ledger)
+    }
+
+    fn update_ledger(
+        &self,
+        root_dir: &str,
+        mutate: &mut dyn FnMut(Option<TrustLedger>) -> Result<TrustLedger, String>,
+    ) -> Result<TrustLedger, String> {
+        let dir = self.repo_dir(root_dir);
+        locked_update_optional_json(&dir.join("ledger.json"), &dir.join("ledger.lock"), mutate)
     }
 }
 

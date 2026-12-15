@@ -439,36 +439,24 @@ pub enum SkillsCommand {
 
     /// Print the full SKILL.md (and optional references) for a bundled skill
     Show {
-        /// Skill name (`trust-integrity`, `visual-docs`, or `dogfood-qa`)
+        #[arg(help = "Skill name (trust-integrity, visual-docs, or dogfood-qa)")]
         name: String,
-
-        /// Include bundled reference guides
         #[arg(long, default_value_t = false)]
         references: bool,
-
-        /// Output JSON
         #[arg(long, default_value_t = false)]
         json: bool,
     },
 
     /// Deploy one or all bundled MEOW-JOY skills into any target repository's `.agents/skills/`
     Deploy {
-        /// Skill name (`trust-integrity`, `visual-docs`, `dogfood-qa`, or `all`)
+        #[arg(help = "Skill name (trust-integrity, visual-docs, dogfood-qa, or all)")]
         name: String,
-
-        /// Target repository directory
         #[arg(default_value = ".")]
         target: String,
-
-        /// Also scaffold engagement templates (when deploying trust-integrity/all)
         #[arg(long, default_value_t = false)]
         scaffold: bool,
-
-        /// Overwrite existing files if present
         #[arg(long, default_value_t = false)]
         force: bool,
-
-        /// Output JSON
         #[arg(long, default_value_t = false)]
         json: bool,
     },

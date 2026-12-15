@@ -7,10 +7,25 @@
 use crate::domain::docs_rules::DocsCheckReport;
 use crate::domain::hygiene_models::HygieneSweepReport;
 use crate::domain::models::AuditReport;
-use crate::domain::trust_models::ZenithReviewReport;
+use crate::domain::trust_models::{SkillDeployReport, ZenithReviewReport};
 use serde::{Deserialize, Serialize};
 
 pub const DOCTOR_SCHEMA_VERSION: &str = "meow-joy/doctor-v1";
+pub const INIT_SCHEMA_VERSION: &str = "meow-joy/init-v1";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceInitReport {
+    pub schema_version: String,
+    pub target_dir: String,
+    pub skills_deploy: SkillDeployReport,
+    pub arch_baseline_id: Option<String>,
+    pub trust_engagement_id: Option<String>,
+    pub trust_merkle_root: Option<String>,
+    pub doctor: WorkspaceDoctorReport,
+    pub warnings: Vec<String>,
+    pub duration_ms: f64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

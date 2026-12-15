@@ -6,6 +6,7 @@ use crate::domain::interfaces::ISweepStore;
 use crate::domain::sweep_models::{SweepKnowledgeBase, SweepRollbackSnapshot};
 use crate::infrastructure::state_io::{default_state_subdir, locked_read_json, locked_write_json};
 use crate::plumbing::rot_healer::blake3_hex;
+use crate::plumbing::secret_redactor::{DeterministicSecretRedactor, SafetyPolicy};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -147,18 +148,29 @@ pub fn run_workspace_verification(root_dir: &str) -> (bool, String) {
         );
     };
 
-    match std::process::Command::new(program)
-        .args(args)
-        .current_dir(root)
-        .output()
-    {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args).current_dir(root);
+    // Scrub host provider API keys, tokens, and credential env vars before running untrusted repo tests.
+    for sensitive_key in SafetyPolicy::sensitive_env_vars() {
+        cmd.env_remove(sensitive_key);
+    }
+    match cmd.output() {
         Ok(out) if out.status.success() => (
             true,
             format!("`{} {}` exited 0", program, args.join(" ")),
         ),
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr);
-            let tail: String = stderr.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+            let raw_tail: String = stderr
+                .lines()
+                .rev()
+                .take(6)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join(" | ");
+            let tail = DeterministicSecretRedactor::redact(&raw_tail);
             (
                 false,
                 format!("`{} {}` failed (exit {:?}): {tail}", program, args.join(" "), out.status.code()),

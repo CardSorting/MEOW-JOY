@@ -18,7 +18,7 @@ pub enum OutputFormat {
     name = "meow-joy",
     version,
     about = "Standalone memory-safe Rust Joyzoning validator, TRUST & INTEGRITY security auditor, Repo Rot forensic engine, and bounded Zenith CLI",
-    after_help = "QUICK WORKFLOWS:\n  meow-joy doctor .                           Unified 5-pillar workspace diagnostic (arch, security, docs, hygiene, skills)\n  meow-joy check . --rot --theme zenith       Architectural & Repo Rot audit\n  meow-joy trust scan . --fail-on high --save Evidence-first security scan + tamper-evident ledger\n  meow-joy trust diff . --fail-on-new         PR gate: new/regressed findings & §42 reassessment triggers\n  meow-joy trust zenith-review .              Automated 8-point §43 closure gate\n  meow-joy trust deploy <repo> --scaffold     Deploy modular trust-integrity skill + templates to any repo"
+    after_help = "QUICK WORKFLOWS:\n  meow-joy init <repo>                        One-command onboarding: deploy skills, baselines, trust ledger & doctor\n  meow-joy doctor .                           Unified 5-pillar workspace diagnostic (arch, security, docs, hygiene, skills)\n  meow-joy check . --rot --theme zenith       Architectural & Repo Rot audit\n  meow-joy trust scan . --fail-on high --save Evidence-first security scan + tamper-evident ledger\n  meow-joy trust diff . --fail-on-new         PR gate: new/regressed findings & §42 reassessment triggers\n  meow-joy trust zenith-review .              Automated 8-point §43 closure gate"
 )]
 pub struct Cli {
     /// Custom external cache directory (default: ~/.cache/meow-joy; never pollutes target repos)
@@ -191,15 +191,24 @@ pub enum Commands {
 
     /// Unified 5-pillar workspace diagnostic (Architecture/Rot, Security/Trust, Docs, Build Hygiene, Agent Skills)
     Doctor {
-        /// Target repository directory
         #[arg(default_value = ".")]
         target: String,
-
-        /// Exit non-zero on WARN pillars in addition to FAIL pillars
         #[arg(long, default_value_t = false)]
         strict: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
 
-        /// Output JSON
+    /// One-command project onboarding: deploy modular skills + scaffolds, capture baselines & run doctor
+    Init {
+        #[arg(default_value = ".")]
+        target: String,
+        /// Skip engagement charter/handoff/CI scaffold templates
+        #[arg(long, default_value_t = false)]
+        no_scaffold: bool,
+        /// Overwrite existing skill/scaffold files if present
+        #[arg(long, default_value_t = false)]
+        force: bool,
         #[arg(long, default_value_t = false)]
         json: bool,
     },

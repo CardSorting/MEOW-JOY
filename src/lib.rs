@@ -26,7 +26,8 @@ use crate::domain::arch_models::{
 };
 use crate::domain::doctor_models::{
     build_arch_pillar, build_docs_pillar, build_hygiene_pillar, build_skills_pillar,
-    build_trust_pillar, synthesize_doctor_report, WorkspaceDoctorReport,
+    build_trust_pillar, synthesize_doctor_report, WorkspaceDoctorReport, WorkspaceInitReport,
+    INIT_SCHEMA_VERSION,
 };
 use crate::domain::docs_rules::DocsCheckReport;
 use crate::domain::hygiene_models::{
@@ -554,8 +555,7 @@ pub fn trust_write_report_file(path: &Path, content: &str) -> Result<(), String>
     crate::infrastructure::trust_store::write_trust_report_atomic(path, content)
 }
 
-/// Runs the unified 5-pillar `meow-joy doctor` workspace diagnostic (Architecture/Rot,
-/// Security/Trust, Docs Sovereignty, Build Hygiene, and Agent Skill Readiness).
+/// Runs the unified 5-pillar `meow-joy doctor` workspace diagnostic concurrently using scoped threads.
 pub fn workspace_doctor(
     root_dir: &str,
     state_dir: Option<PathBuf>,
@@ -574,20 +574,74 @@ pub fn workspace_doctor(
         ..AuditOptions::default()
     };
     let policy = HygieneSchedulePolicy::default();
+    let (arch_res, trust_res, docs_res, hyg_res) = std::thread::scope(|s| {
+        let t_arch = s.spawn(|| audit_project_with_cache(root_dir, &audit_opts, cache_dir.clone()));
+        let t_trust = s.spawn(|| trust_zenith_review(root_dir, state_dir.clone()));
+        let t_docs = s.spawn(|| docs_check(root_dir, None));
+        let t_hyg = s.spawn(|| hygiene_audit(root_dir, &policy, state_dir.clone()));
+        (
+            t_arch.join().unwrap_or_else(|_| Err("arch pillar panicked".to_string())),
+            t_trust.join().unwrap_or_else(|_| Err("trust pillar panicked".to_string())),
+            t_docs.join().unwrap_or_else(|_| Err("docs pillar panicked".to_string())),
+            t_hyg.join().unwrap_or_else(|_| Err("hygiene pillar panicked".to_string())),
+        )
+    });
     let missing_skills: Vec<&str> = ["trust-integrity", "dogfood-qa", "visual-docs"]
         .into_iter()
         .filter(|s| !root.join(".agents").join("skills").join(s).join("SKILL.md").exists())
         .collect();
 
     let pillars = vec![
-        build_arch_pillar(root_dir, audit_project_with_cache(root_dir, &audit_opts, cache_dir)),
-        build_trust_pillar(root_dir, trust_zenith_review(root_dir, state_dir.clone())),
-        build_docs_pillar(root_dir, docs_check(root_dir, None)),
-        build_hygiene_pillar(root_dir, hygiene_audit(root_dir, &policy, state_dir)),
+        build_arch_pillar(root_dir, arch_res),
+        build_trust_pillar(root_dir, trust_res),
+        build_docs_pillar(root_dir, docs_res),
+        build_hygiene_pillar(root_dir, hyg_res),
         build_skills_pillar(root_dir, &missing_skills),
     ];
     let duration_ms = (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
     Ok(synthesize_doctor_report(root_dir.to_string(), pillars, duration_ms))
+}
+
+/// One-command project onboarding (`meow-joy init`): deploys canonical skills + optional scaffolds,
+/// captures Day-0 external architectural baseline & tamper-evident Trust ledger, and runs `workspace_doctor`.
+pub fn workspace_init(
+    root_dir: &str,
+    include_scaffold: bool,
+    force: bool,
+    state_dir: Option<PathBuf>,
+    cache_dir: Option<PathBuf>,
+    use_cache: bool,
+) -> Result<WorkspaceInitReport, String> {
+    let started = std::time::Instant::now();
+    let skills_deploy = skills_deploy(root_dir, &["all".to_string()], include_scaffold, force)?;
+    let mut warnings = Vec::new();
+    let arch_baseline_id = match arch_baseline(root_dir, use_cache, true, Some("init_baseline"), state_dir.clone(), cache_dir.clone()) {
+        Ok(b) => Some(b.baseline_id),
+        Err(e) => {
+            warnings.push(format!("Arch baseline skipped: {e}"));
+            None
+        }
+    };
+    let (trust_engagement_id, trust_merkle_root) = match trust_scan(root_dir, TrustMode::FullAudit, &[], true, Some("init-trust"), state_dir.clone()) {
+        Ok(t) => (Some(t.engagement_id), Some(t.merkle_root)),
+        Err(e) => {
+            warnings.push(format!("Trust baseline skipped: {e}"));
+            (None, None)
+        }
+    };
+    let doctor = workspace_doctor(root_dir, state_dir, cache_dir, use_cache)?;
+    let duration_ms = (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+    Ok(WorkspaceInitReport {
+        schema_version: INIT_SCHEMA_VERSION.to_string(),
+        target_dir: skills_deploy.target_dir.clone(),
+        skills_deploy,
+        arch_baseline_id,
+        trust_engagement_id,
+        trust_merkle_root,
+        doctor,
+        warnings,
+        duration_ms,
+    })
 }
 
 /// Cryptographically verifies all sealed doc/visual archive bundles (`SEAL.json`, BLAKE3, Merkle root, read-only seal).

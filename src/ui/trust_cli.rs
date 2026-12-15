@@ -7,6 +7,7 @@ use crate::domain::trust_models::{
     TrustScanReport, TrustVerifyRequest, VerificationLevel,
 };
 use crate::ui::cli_args::{OutputFormat, TrustCommand};
+use crate::ui::doctor_cli::emit_cli_error;
 use crate::ui::trust_formatters::{
     format_skill_deploy_text, format_trust_diff_text, format_trust_ledger_text,
     format_trust_report_markdown, format_trust_rules_text, format_trust_scan_compact,
@@ -71,11 +72,11 @@ fn run_scan(
     state_dir: Option<PathBuf>,
 ) -> ExitCode {
     let Some(mode) = TrustMode::from_str_name(mode_raw) else {
-        eprintln!("[meow-joy] error: invalid --mode `{mode_raw}`");
+        emit_cli_error(&format!("invalid --mode `{mode_raw}`"));
         return ExitCode::from(2);
     };
     let Some(fail_on) = FailOnSeverity::from_str_name(fail_on_raw) else {
-        eprintln!("[meow-joy] error: invalid --fail-on `{fail_on_raw}` (expected critical|high|medium|low|none)");
+        emit_cli_error(&format!("invalid --fail-on `{fail_on_raw}` (expected critical|high|medium|low|none)"));
         return ExitCode::from(2);
     };
     let scope_files: Vec<String> = scope
@@ -88,7 +89,7 @@ fn run_scan(
     let report = match crate::trust_scan(target, mode, &scope_files, save, id.as_deref(), state_dir.clone()) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             return ExitCode::from(2);
         }
     };
@@ -136,7 +137,7 @@ fn run_diff(
     state_dir: Option<PathBuf>,
 ) -> ExitCode {
     let Some(mode) = TrustMode::from_str_name(mode_raw) else {
-        eprintln!("[meow-joy] error: invalid --mode `{mode_raw}`");
+        emit_cli_error(&format!("invalid --mode `{mode_raw}`"));
         return ExitCode::from(2);
     };
     match crate::trust_diff(target, mode, state_dir) {
@@ -153,7 +154,7 @@ fn run_diff(
             }
         }
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             ExitCode::from(2)
         }
     }
@@ -174,7 +175,7 @@ fn run_zenith_review(target: &str, json: bool, state_dir: Option<PathBuf>) -> Ex
             }
         }
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             ExitCode::from(2)
         }
     }
@@ -199,17 +200,17 @@ fn run_report(
     state_dir: Option<PathBuf>,
 ) -> ExitCode {
     let Some(audience) = ReportAudience::from_str_name(audience_raw) else {
-        eprintln!("[meow-joy] error: invalid --audience `{audience_raw}` (expected engineering|executive|public)");
+        emit_cli_error(&format!("invalid --audience `{audience_raw}` (expected engineering|executive|public)"));
         return ExitCode::from(2);
     };
     let Some(mode) = TrustMode::from_str_name(mode_raw) else {
-        eprintln!("[meow-joy] error: invalid --mode `{mode_raw}`");
+        emit_cli_error(&format!("invalid --mode `{mode_raw}`"));
         return ExitCode::from(2);
     };
     let report = match crate::trust_scan(target, mode, &[], false, None, state_dir.clone()) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             return ExitCode::from(2);
         }
     };
@@ -217,7 +218,7 @@ fn run_report(
     let md = format_trust_report_markdown(&report, ledger.as_ref(), audience);
     if let Some(out_path) = out {
         if let Err(e) = crate::trust_write_report_file(&out_path, &md) {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             return ExitCode::from(1);
         }
         if json {
@@ -257,7 +258,7 @@ fn run_ledger(target: &str, json: bool, state_dir: Option<PathBuf>) -> ExitCode 
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             ExitCode::from(2)
         }
     }
@@ -278,11 +279,11 @@ fn run_verify(
     state_dir: Option<PathBuf>,
 ) -> ExitCode {
     let Some(level) = VerificationLevel::from_u8(level_raw) else {
-        eprintln!("[meow-joy] error: invalid --level `{level_raw}` (expected 0..=5)");
+        emit_cli_error(&format!("invalid --level `{level_raw}` (expected 0..=5)"));
         return ExitCode::from(2);
     };
     let Some(disposition) = FindingDisposition::from_str_name(disposition_raw) else {
-        eprintln!("[meow-joy] error: invalid --disposition `{disposition_raw}`");
+        emit_cli_error(&format!("invalid --disposition `{disposition_raw}`"));
         return ExitCode::from(2);
     };
     let req = TrustVerifyRequest {
@@ -309,7 +310,7 @@ fn run_verify(
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             ExitCode::from(2)
         }
     }
@@ -335,7 +336,7 @@ fn run_decide(
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             ExitCode::from(2)
         }
     }
@@ -359,7 +360,7 @@ fn run_deploy(
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             ExitCode::from(2)
         }
     }

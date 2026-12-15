@@ -19,7 +19,7 @@ use meow_joy::ui::formatters::{
     format_sweep_apply_report, format_sweep_compact, format_sweep_report,
     format_sweep_rollback_report, format_text_report,
 };
-use meow_joy::ui::doctor_cli::handle_doctor_command;
+use meow_joy::ui::doctor_cli::{emit_cli_error, handle_doctor_command, handle_init_command};
 use meow_joy::ui::trust_cli::handle_trust_command;
 use meow_joy::ui::visual_cli::{handle_skills_command, handle_visual_command};
 use std::process::ExitCode;
@@ -44,9 +44,7 @@ fn main() -> ExitCode {
                 Some(raw) => match Theme::from_str_name(&raw) {
                     Some(t) => Some(t),
                     None => {
-                        eprintln!(
-                            "[meow-joy] error: invalid --theme `{raw}` (expected strict|relaxed|safety|zenith)"
-                        );
+                        emit_cli_error(&format!("invalid --theme `{raw}` (expected strict|relaxed|safety|zenith)"));
                         return ExitCode::from(2);
                     }
                 },
@@ -104,7 +102,7 @@ fn main() -> ExitCode {
                     }
                 }
                 Err(err) => {
-                    eprintln!("[meow-joy] error: {err}");
+                    emit_cli_error(&err);
                     ExitCode::from(2)
                 }
             }
@@ -123,7 +121,7 @@ fn main() -> ExitCode {
                 match meow_joy::heal_headers(&target, dry_run) {
                     Ok(r) => combined.push(r),
                     Err(e) => {
-                        eprintln!("[meow-joy] error: {e}");
+                        emit_cli_error(&e);
                         return ExitCode::from(1);
                     }
                 }
@@ -132,7 +130,7 @@ fn main() -> ExitCode {
                 match meow_joy::heal_rot(&target, dry_run) {
                     Ok(r) => combined.push(r),
                     Err(e) => {
-                        eprintln!("[meow-joy] error: {e}");
+                        emit_cli_error(&e);
                         return ExitCode::from(1);
                     }
                 }
@@ -174,7 +172,7 @@ fn main() -> ExitCode {
                         ExitCode::SUCCESS
                     }
                     Err(e) => {
-                        eprintln!("[meow-joy] error: {e}");
+                        emit_cli_error(&e);
                         ExitCode::from(1)
                     }
                 }
@@ -208,7 +206,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(1)
                 }
             },
@@ -222,7 +220,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(1)
                 }
             },
@@ -236,7 +234,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(1)
                 }
             },
@@ -250,7 +248,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(1)
                 }
             },
@@ -278,7 +276,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(2)
                 }
             },
@@ -314,7 +312,7 @@ fn main() -> ExitCode {
                     }
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(2)
                 }
             },
@@ -334,7 +332,7 @@ fn main() -> ExitCode {
                         ExitCode::SUCCESS
                     }
                     Err(e) => {
-                        eprintln!("[meow-joy] error: {e}");
+                        emit_cli_error(&e);
                         ExitCode::from(1)
                     }
                 }
@@ -353,7 +351,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(1)
                 }
             },
@@ -368,7 +366,7 @@ fn main() -> ExitCode {
                         ExitCode::SUCCESS
                     }
                     Err(e) => {
-                        eprintln!("[meow-joy] error: {e}");
+                        emit_cli_error(&e);
                         ExitCode::from(1)
                     }
                 }
@@ -392,7 +390,7 @@ fn main() -> ExitCode {
                             ExitCode::SUCCESS
                         }
                         Err(e) => {
-                            eprintln!("[meow-joy] error: {e}");
+                            emit_cli_error(&e);
                             ExitCode::from(1)
                         }
                     }
@@ -420,7 +418,7 @@ fn main() -> ExitCode {
                         ExitCode::SUCCESS
                     }
                     Err(e) => {
-                        eprintln!("[meow-joy] error: {e}");
+                        emit_cli_error(&e);
                         ExitCode::from(1)
                     }
                 },
@@ -434,7 +432,7 @@ fn main() -> ExitCode {
                             ExitCode::SUCCESS
                         }
                         Err(e) => {
-                            eprintln!("[meow-joy] error: {e}");
+                            emit_cli_error(&e);
                             ExitCode::from(1)
                         }
                     }
@@ -463,7 +461,7 @@ fn main() -> ExitCode {
                 }
             }
             Err(e) => {
-                eprintln!("[meow-joy] error: {e}");
+                emit_cli_error(&e);
                 ExitCode::from(2)
             }
         },
@@ -474,7 +472,7 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
             None => {
-                eprintln!("[meow-joy] error: unknown rule code `{code}`");
+                emit_cli_error(&format!("unknown rule code `{code}`"));
                 ExitCode::from(2)
             }
         },
@@ -505,7 +503,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(1)
                 }
             },
@@ -539,7 +537,7 @@ fn main() -> ExitCode {
                     }
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(2)
                 }
             },
@@ -567,7 +565,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(2)
                 }
             },
@@ -590,7 +588,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(1)
                 }
             },
@@ -622,7 +620,7 @@ fn main() -> ExitCode {
                     }
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(2)
                 }
             },
@@ -643,7 +641,7 @@ fn main() -> ExitCode {
                         ExitCode::SUCCESS
                     }
                     Err(e) => {
-                        eprintln!("[meow-joy] error: {e}");
+                        emit_cli_error(&e);
                         ExitCode::from(1)
                     }
                 }
@@ -679,7 +677,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(2)
                 }
             },
@@ -696,9 +694,7 @@ fn main() -> ExitCode {
                 Some(raw) => match Theme::from_str_name(&raw) {
                     Some(t) => Some(t),
                     None => {
-                        eprintln!(
-                            "[meow-joy] error: invalid --theme `{raw}` (expected strict|relaxed|safety|zenith)"
-                        );
+                        emit_cli_error(&format!("invalid --theme `{raw}` (expected strict|relaxed|safety|zenith)"));
                         return ExitCode::from(2);
                     }
                 },
@@ -738,7 +734,7 @@ fn main() -> ExitCode {
                     }
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(2)
                 }
             }
@@ -747,7 +743,7 @@ fn main() -> ExitCode {
         Commands::Serve => match meow_joy::protocol::serve_stdio_ndjson() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("[meow-joy] serve error: {e}");
+                    emit_cli_error(&format!("serve error: {e}"));
                 ExitCode::from(1)
             }
         },
@@ -763,5 +759,12 @@ fn main() -> ExitCode {
             strict,
             json,
         } => handle_doctor_command(&target, strict, json, cli.state_dir, cli.cache_dir, use_cache),
+
+        Commands::Init {
+            target,
+            no_scaffold,
+            force,
+            json,
+        } => handle_init_command(&target, no_scaffold, force, json, cli.state_dir, cli.cache_dir, use_cache),
     }
 }

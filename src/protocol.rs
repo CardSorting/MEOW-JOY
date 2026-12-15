@@ -20,7 +20,7 @@ use crate::ui::arch_formatters::{
     format_arch_baseline_text, format_arch_diff_text, format_arch_explain_text,
     format_arch_proposals_text,
 };
-use crate::ui::doctor_cli::format_workspace_doctor_text;
+use crate::ui::doctor_cli::{format_workspace_doctor_text, format_workspace_init_text};
 use crate::ui::formatters::{
     format_archive_verify_text, format_compact_report, format_docs_check_report,
     format_doctor_report, format_heal_report, format_rot_report, format_sweep_compact,
@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 const MAX_SERVE_LINE_BYTES: usize = 2 * 1024 * 1024;
 
 pub const SUPPORTED_METHODS: &[&str] = &[
-    "hello", "capabilities", "doctor", "check", "spider.check", "docs.check",
+    "hello", "capabilities", "init", "doctor", "check", "spider.check", "docs.check",
     "visual.plan", "visual.render", "visual.sweep", "visual.verify-archive",
     "skills.list", "skills.get", "skills.deploy",
     "trust.scan", "trust.diff", "trust.zenith-review", "trust.rules",
@@ -312,6 +312,14 @@ fn dispatch_inner(req: &ProtocolRequest) -> Result<Value, (String, String)> {
             let rep = crate::workspace_doctor(&root, state_dir, cache_dir, use_cache)
                 .map_err(|e| ("DOCTOR_ERROR".to_string(), e))?;
             Ok(json!({ "report": rep, "text": format_workspace_doctor_text(&rep) }))
+        }
+        "init" => {
+            let root = param_root(p);
+            let scaffold = p.get("scaffold").and_then(Value::as_bool).unwrap_or(true);
+            let force = p.get("force").and_then(Value::as_bool).unwrap_or(false);
+            let rep = crate::workspace_init(&root, scaffold, force, state_dir, cache_dir, use_cache)
+                .map_err(|e| ("INIT_ERROR".to_string(), e))?;
+            Ok(json!({ "report": rep, "text": format_workspace_init_text(&rep) }))
         }
         "shutdown" => Ok(json!({ "shutdown": true })),
         "explain" => {

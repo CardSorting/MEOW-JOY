@@ -133,8 +133,64 @@ fn cli_and_protocol_workspace_doctor_contract() {
     assert!(resp.ok, "protocol doctor failed: {:?}", resp.error);
     assert!(resp.result.unwrap()["text"].as_str().unwrap().contains("Workspace Doctor"));
 
-    // 3. `meow-joy --help` surfaces Quick Workflows navigation
+    // 3. `meow-joy --help` surfaces Quick Workflows navigation including `init` & `doctor`
     let help = bin().arg("--help").output().unwrap();
     assert_eq!(help.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&help.stdout).contains("QUICK WORKFLOWS:"));
+    let help_txt = String::from_utf8_lossy(&help.stdout);
+    assert!(help_txt.contains("QUICK WORKFLOWS:"));
+    assert!(help_txt.contains("meow-joy init"));
+
+    // 4. CLI stderr MUST redact secrets even on invalid-code error paths
+    let secret = "sk-ant-api03-9999999999ABCDEFGHIJKLMNOPQRSTUV";
+    let err_out = bin().args(["explain", secret]).output().unwrap();
+    assert_eq!(err_out.status.code(), Some(2));
+    let stderr_txt = String::from_utf8_lossy(&err_out.stderr);
+    assert!(!stderr_txt.contains(secret), "raw secret leaked to CLI stderr: {stderr_txt}");
+    assert!(stderr_txt.contains("[REDACTED:anthropic_key]"));
+}
+
+#[test]
+fn cli_init_and_docs_fail_closed_confinement_contract() {
+    let ws = TempDir::new().unwrap();
+    let state = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let root = ws.path();
+    let root_s = root.to_str().unwrap();
+    let state_s = state.path().to_str().unwrap();
+    let cache_s = cache.path().to_str().unwrap();
+
+    write_rel(root, "Cargo.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n");
+    write_rel(root, "Cargo.lock", "# lock\n");
+    write_rel(root, ".github/workflows/ci.yml", "name: ci\npermissions:\n  contents: read\njobs:\n  t:\n    steps:\n      - run: cargo test\n");
+    write_rel(root, "src/lib.rs", "// [LAYER: CORE]\n#![forbid(unsafe_code)]\npub fn ok() -> u32 { 1 }\n");
+    write_rel(root, "README.md", "<!-- [LAYER: UI] -->\n# Demo\n[bad-abs](/etc/hosts)\n");
+
+    // 1. docs-check fail-closed rejects absolute link `/etc/hosts` outside workspace
+    let dc = meow_joy::docs_check(root_s, None).unwrap();
+    assert!(!dc.passed, "absolute host path link must be flagged broken");
+
+    // Fix README link so Day-0 init passes cleanly
+    write_rel(root, "README.md", "<!-- [LAYER: UI] -->\n# Demo\n");
+
+    // 2. One-command `meow-joy init` deploys skills + scaffolds + external arch & trust baselines + runs doctor
+    let init_out = bin()
+        .args(["--state-dir", state_s, "--cache-dir", cache_s, "init", root_s, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(init_out.status.code(), Some(0), "init stderr: {}", String::from_utf8_lossy(&init_out.stderr));
+    let v: Value = serde_json::from_slice(&init_out.stdout).unwrap();
+    assert_eq!(v["schemaVersion"], "meow-joy/init-v1");
+    assert!(v["archBaselineId"].is_string());
+    assert!(v["trustEngagementId"].is_string());
+    assert_eq!(v["doctor"]["failCount"], Value::from(0));
+    assert!(root.join(".agents/skills/trust-integrity/SKILL.md").exists());
+    assert!(root.join(".agents/skills/dogfood-qa/SKILL.md").exists());
+    assert!(root.join(".agents/skills/visual-docs/SKILL.md").exists());
+    assert!(root.join(".agents/trust-integrity-engagement/ENGAGEMENT_CHARTER.md").exists());
+
+    // Verify external ledger was sealed cleanly and target repo was NOT polluted with state/cache dirs
+    let ledger = meow_joy::trust_ledger(root_s, Some(state.path().to_path_buf())).unwrap().unwrap();
+    assert!(meow_joy::trust_verify_ledger_integrity(&ledger).verified);
+    assert!(!root.join("ledger.json").exists());
+    assert!(!root.join(".meow-state").exists());
 }

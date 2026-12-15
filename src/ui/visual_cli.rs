@@ -4,6 +4,7 @@
 
 use crate::domain::visual_docs::VisualTheme;
 use crate::ui::cli_args::{SkillsCommand, VisualCommand};
+use crate::ui::doctor_cli::emit_cli_error;
 use crate::ui::formatters::{
     format_archive_verify_text, format_visual_plan_text, format_visual_render_text,
     format_visual_sweep_text,
@@ -24,7 +25,7 @@ pub fn handle_skills_command(action: SkillsCommand) -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("[meow-joy] error: {e}");
+                    emit_cli_error(&e);
                     ExitCode::from(2)
                 }
             }
@@ -46,7 +47,7 @@ fn run_skills_list(json: bool) -> ExitCode {
 
 fn run_skills_show(name: &str, references: bool, json: bool) -> ExitCode {
     let Some(doc) = crate::skill_get(name, references) else {
-        eprintln!("[meow-joy] error: unknown skill `{name}` (available: trust-integrity, visual-docs, dogfood-qa)");
+        emit_cli_error(&format!("unknown skill `{name}` (available: trust-integrity, visual-docs, dogfood-qa)"));
         return ExitCode::from(2);
     };
     if json {
@@ -106,7 +107,7 @@ fn run_plan(target: &str, config: Option<PathBuf>, json: bool) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             ExitCode::from(2)
         }
     }
@@ -122,7 +123,7 @@ fn run_render(
     json: bool,
 ) -> ExitCode {
     let Some(parsed_theme) = VisualTheme::from_str_name(theme) else {
-        eprintln!("[meow-joy] error: invalid --theme `{theme}` (expected dark|light)");
+        emit_cli_error(&format!("invalid --theme `{theme}` (expected dark|light)"));
         return ExitCode::from(2);
     };
     let specs_res = match spec {
@@ -138,7 +139,7 @@ fn run_render(
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             ExitCode::from(2)
         }
     }
@@ -158,7 +159,7 @@ fn run_sweep(
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             ExitCode::from(2)
         }
     }
@@ -175,7 +176,7 @@ fn run_verify_archive(target: &str, archive_dir: Option<PathBuf>, json: bool) ->
             }
         }
         Err(e) => {
-            eprintln!("[meow-joy] error: {e}");
+            emit_cli_error(&e);
             ExitCode::from(2)
         }
     }

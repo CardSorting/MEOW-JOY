@@ -21,7 +21,6 @@ use std::time::UNIX_EPOCH;
 const CACHE_SCHEMA_VERSION: u32 = 8;
 const MAX_HOT_REPOS: usize = 16;
 const MAX_HOT_REPORTS: usize = 32;
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static L1_HITS: AtomicU64 = AtomicU64::new(0);
 static L1_MISSES: AtomicU64 = AtomicU64::new(0);
 static REPORT_L1_HITS: AtomicU64 = AtomicU64::new(0);
@@ -307,23 +306,14 @@ impl IAnalysisCache for BinaryDiskCache {
         root_dir: &str,
         entries: &HashMap<String, FileAnalysis>,
     ) -> Result<(), String> {
-        fs::create_dir_all(&self.cache_root)
-            .map_err(|e| format!("Failed to create cache dir {:?}: {e}", self.cache_root))?;
-
         let path = self.cache_file_for(root_dir);
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = path.with_extension(format!("bin.tmp.{}.{seq}", std::process::id()));
         let snapshot = CacheSnapshot {
             schema_version: CACHE_SCHEMA_VERSION,
             entries: entries.clone(),
         };
         let encoded = bincode::serialize(&snapshot)
             .map_err(|e| format!("Failed to encode cache snapshot: {e}"))?;
-
-        fs::write(&tmp, encoded)
-            .map_err(|e| format!("Failed to write temp cache file: {e}"))?;
-        fs::rename(&tmp, &path)
-            .map_err(|e| format!("Failed to atomically persist cache file: {e}"))?;
+        crate::infrastructure::state_io::write_bytes_atomic(&path, &encoded)?;
 
         if let Some((len, mtime_ns)) = disk_stat_stamp(&path) {
             if let Ok(mut guard) = hot_analysis_cache().write() {

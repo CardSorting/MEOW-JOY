@@ -24,6 +24,9 @@ cargo install --path .
 ## CLI Usage (Against Any External Repository)
 
 ```bash
+# One-command onboarding: deploy skills + scaffolds, capture baselines & run 5-pillar doctor
+meow-joy init /path/to/any-repo
+
 # Unified 5-pillar workspace diagnostic (Architecture/Rot, Security/Trust, Docs, Hygiene, Agent Skills)
 meow-joy doctor /path/to/any-repo
 

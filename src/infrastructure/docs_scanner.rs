@@ -133,23 +133,24 @@ pub fn run_docs_check(
         &config,
         duration_ms,
         |resolved| {
-            // Strictly confined fallback for files inside dot-directories (e.g. `.agents/...`)
-            if resolved.is_empty() || resolved.split('/').any(|seg| seg == "..") {
+            // Strictly confined, fail-closed fallback for files inside dot-directories (e.g. `.agents/...`)
+            if resolved.is_empty()
+                || resolved.starts_with('/')
+                || resolved.split('/').any(|seg| seg == "..")
+            {
                 return false;
             }
             let candidate = root.join(resolved);
             if candidate.exists() {
-                if let Ok(canon) = candidate.canonicalize() {
-                    return canon.starts_with(&canon_root);
-                }
-                return true;
+                return candidate
+                    .canonicalize()
+                    .is_ok_and(|canon| canon.starts_with(&canon_root));
             }
             let md_candidate = root.join(format!("{resolved}.md"));
             if md_candidate.exists() {
-                if let Ok(canon) = md_candidate.canonicalize() {
-                    return canon.starts_with(&canon_root);
-                }
-                return true;
+                return md_candidate
+                    .canonicalize()
+                    .is_ok_and(|canon| canon.starts_with(&canon_root));
             }
             false
         },

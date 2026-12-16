@@ -967,6 +967,11 @@ const leakyMap = new Map<string, number>();
 export function putLeaky(k: string, v: number): void {
   leakyMap.set(k, v);
 }
+
+const weakStore = new WeakMap<object, number>();
+export function putWeak(k: object, v: number): void {
+  weakStore.set(k, v);
+}
 "#,
     );
 
@@ -1013,7 +1018,14 @@ pub fn push_ring(v: u64) {
         .expect("leakyMap must be tracked");
     assert!(leaky.is_unbounded);
 
-    for safe_name in ["ALLOWED", "LOOKUP", "boundedMap", "STATIC_TABLE", "RING"] {
+    for safe_name in [
+        "ALLOWED",
+        "LOOKUP",
+        "boundedMap",
+        "weakStore",
+        "STATIC_TABLE",
+        "RING",
+    ] {
         if let Some(st) = base.states.iter().find(|s| s.name == safe_name) {
             assert!(
                 !st.is_unbounded,

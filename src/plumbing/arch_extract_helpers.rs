@@ -885,7 +885,11 @@ pub(crate) fn js_collection_is_unbounded(
     init_expr: &str,
     full_source: &str,
 ) -> (bool, bool) {
-    if init_expr.contains("Object.freeze(") || init_expr.contains("as const") {
+    if init_expr.contains("Object.freeze(")
+        || init_expr.contains("as const")
+        || init_expr.contains("new WeakMap")
+        || init_expr.contains("new WeakSet")
+    {
         return (false, true);
     }
     let sym_mutated = contains_sym_call(

@@ -296,8 +296,11 @@ fn scan_rust_contention(
     out: &mut Vec<RawSecuritySignal>,
 ) {
     let has_ptr_cast = content.contains("Arc::as_ptr")
+        || content.contains("Rc::as_ptr")
+        || content.contains("Box::as_ptr")
+        || content.contains("std::ptr::from_ref")
         || content.contains("as *const")
-        || content.contains("as usize");
+        || content.contains("as *mut");
     let has_weak_witness = content.contains("Weak<");
     let has_condvar = content.contains("Condvar");
     let has_wait_timeout = content.contains("wait_timeout");

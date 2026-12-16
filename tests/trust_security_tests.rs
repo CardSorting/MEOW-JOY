@@ -704,4 +704,41 @@ pub fn insert_ptr(a: &Arc<u64>, cv: &Condvar, m: &Mutex<bool>) {
         hardened_hits.is_empty(),
         "hardened Pass 5/6 patterns must not trigger SEC-701..SEC-705: {hardened_hits:?}"
     );
+
+    // Regression: integer-indexed BTreeMap<usize, ...> (non-pointer) and read-only bitmask `& 0o777` must not false-positive.
+    let fp_tmp = TempDir::new().unwrap();
+    write_rel(
+        fp_tmp.path(),
+        "src/index_map.rs",
+        "use std::collections::BTreeMap;\npub fn f(n: u64) -> BTreeMap<usize, u32> {\n  let mut m = BTreeMap::new();\n  m.insert(n as usize, 0o644 & 0o777);\n  m\n}\n",
+    );
+    write_rel(
+        fp_tmp.path(),
+        "src/world_write.rs",
+        "pub fn bad() -> u32 { let perm = 0o777; perm }\n",
+    );
+    let fp_rep = meow_joy::trust_scan(
+        fp_tmp.path().to_str().unwrap(),
+        TrustMode::FullAudit,
+        &[],
+        false,
+        None,
+        Some(state.path().to_path_buf()),
+    )
+    .unwrap();
+    assert!(
+        !fp_rep
+            .findings
+            .iter()
+            .any(|f| f.component == "src/index_map.rs" && (f.rule_id == "SEC-704" || f.rule_id == "SEC-301")),
+        "expected zero SEC-704/SEC-301 false positives on integer BTreeMap and `& 0o777` mask: {:?}",
+        fp_rep.findings
+    );
+    assert!(
+        fp_rep
+            .findings
+            .iter()
+            .any(|f| f.component == "src/world_write.rs" && f.rule_id == "SEC-301"),
+        "expected SEC-301 to still catch literal 0o777 permission assignment"
+    );
 }

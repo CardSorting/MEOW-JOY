@@ -168,7 +168,7 @@ pub fn build_skills_pillar(root_dir: &str, missing_skills: &[&str]) -> DoctorPil
         }
         .to_string(),
         summary: if missing_skills.is_empty() {
-            "All 3 canonical MEOW-JOY skills installed in .agents/skills/".to_string()
+            "All 4 canonical MEOW-JOY skills installed in .agents/skills/".to_string()
         } else {
             format!(
                 "Missing skill(s) in .agents/skills/: {}",

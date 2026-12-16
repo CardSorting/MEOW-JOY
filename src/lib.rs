@@ -602,7 +602,12 @@ pub fn workspace_doctor(
                 .unwrap_or_else(|_| Err("hygiene pillar panicked".to_string())),
         )
     });
-    let missing_skills: Vec<&str> = ["trust-integrity", "dogfood-qa", "visual-docs"]
+    let missing_skills: Vec<&str> = [
+        "trust-integrity",
+        "dogfood-qa",
+        "visual-docs",
+        "zenith-long-horizon",
+    ]
         .into_iter()
         .filter(|s| {
             !root

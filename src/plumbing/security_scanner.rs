@@ -775,29 +775,29 @@ fn scan_pattern_rules(
             continue;
         }
         for &(rule, ref re) in compiled_rules() {
-            if !rule_applies(rule.scope, kind, lower_path) {
+            if !rule_applies(rule.scope, kind, lower_path)
+                || *matched_per_rule.get(rule.rule_id).unwrap_or(&0) >= 3
+                || !re.is_match(trimmed)
+                || (rule.rule_id == "SEC-301"
+                    && (trimmed.contains("& 0o777") || trimmed.contains("&0o777")))
+            {
                 continue;
             }
-            if *matched_per_rule.get(rule.rule_id).unwrap_or(&0) >= 3 {
-                continue;
-            }
-            if re.is_match(trimmed) {
-                *matched_per_rule.entry(rule.rule_id).or_insert(0) += 1;
-                out.push(RawSecuritySignal {
-                    rule_id: rule.rule_id.to_string(),
-                    category: rule.category.to_string(),
-                    root_cause_class: rule.root_cause_class.to_string(),
-                    severity: if is_test { "info" } else { rule.severity }.to_string(),
-                    confidence: if is_test { "low" } else { rule.confidence }.to_string(),
-                    file: rel_path.to_string(),
-                    line: idx + 1,
-                    title: rule.title.to_string(),
-                    message: rule.message.to_string(),
-                    redacted_snippet: redacted_excerpt(trimmed),
-                    detection_limitation: rule.limitation.to_string(),
-                    remediation_hint: rule.remediation.to_string(),
-                });
-            }
+            *matched_per_rule.entry(rule.rule_id).or_insert(0) += 1;
+            out.push(RawSecuritySignal {
+                rule_id: rule.rule_id.to_string(),
+                category: rule.category.to_string(),
+                root_cause_class: rule.root_cause_class.to_string(),
+                severity: if is_test { "info" } else { rule.severity }.to_string(),
+                confidence: if is_test { "low" } else { rule.confidence }.to_string(),
+                file: rel_path.to_string(),
+                line: idx + 1,
+                title: rule.title.to_string(),
+                message: rule.message.to_string(),
+                redacted_snippet: redacted_excerpt(trimmed),
+                detection_limitation: rule.limitation.to_string(),
+                remediation_hint: rule.remediation.to_string(),
+            });
         }
     }
 }

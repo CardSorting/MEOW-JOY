@@ -594,8 +594,14 @@ fn scan_hardcoded_secrets(
     let pem_re = PEM_HEADER_RE
         .get_or_init(|| Regex::new(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----").unwrap());
 
+    let is_rs = rel_path.to_ascii_lowercase().ends_with(".rs");
+    let mut in_cfg_test = false;
     for (idx, line) in content.lines().enumerate() {
         let trimmed = line.trim();
+        if is_rs && trimmed.starts_with("#[cfg(test)]") {
+            in_cfg_test = true;
+            continue;
+        }
         if trimmed.len() < 12 || is_comment_or_regex_line(trimmed) {
             continue;
         }
@@ -605,8 +611,15 @@ fn scan_hardcoded_secrets(
         } else {
             DeterministicSecretRedactor::redact(trimmed)
         };
+        if !is_pem_header
+            && kind == DiscoveredAssetKind::SourceCode
+            && DeterministicSecretRedactor::is_unquoted_code_kv_only(trimmed, &redacted)
+        {
+            continue;
+        }
         if is_pem_header || (redacted != trimmed && redacted.contains("[REDACTED:")) {
-            let (sev, conf) = if is_test {
+            let effective_test = is_test || in_cfg_test;
+            let (sev, conf) = if effective_test {
                 ("low", "low")
             } else if kind == DiscoveredAssetKind::Documentation {
                 ("medium", "medium")
@@ -626,7 +639,7 @@ fn scan_hardcoded_secrets(
                 } else {
                     "Potential hardcoded secret or credential material".to_string()
                 },
-                message: if is_test {
+                message: if effective_test {
                     "Credential-like pattern detected inside test/fixture file; verify it is a synthetic placeholder and not a live secret.".to_string()
                 } else {
                     "Pattern matched known secret/token/private-key format (value redacted in evidence output).".to_string()

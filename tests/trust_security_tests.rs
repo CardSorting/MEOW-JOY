@@ -741,4 +741,46 @@ pub fn insert_ptr(a: &Arc<u64>, cv: &Condvar, m: &Mutex<bool>) {
             .any(|f| f.component == "src/world_write.rs" && f.rule_id == "SEC-301"),
         "expected SEC-301 to still catch literal 0o777 permission assignment"
     );
+
+    // Regression: unquoted code identifier assignments (`cfg.api_key = route.api_key`) must not false-positive
+    // SEC-001, quoted secret literals MUST trigger critical/high, and `#[cfg(test)]` secrets downgrade to low.
+    write_rel(
+        fp_tmp.path(),
+        "src/config_wire.rs",
+        "pub fn wire(mut a: S, b: S) {\n  a.api_key = b.api_key;\n  a.access_token = b.access_token;\n}\n#[cfg(test)]\nmod tests {\n  const TEST_TOK: &str = \"sk-proj-1234567890abcdefghijklmnop\";\n}\n",
+    );
+    write_rel(
+        fp_tmp.path(),
+        "src/leaked_literal.rs",
+        "pub fn leak() -> &'static str { let api_key = \"supersecretvalue12345\"; api_key }\n",
+    );
+    let sec_rep = meow_joy::trust_scan(
+        fp_tmp.path().to_str().unwrap(),
+        TrustMode::FullAudit,
+        &[],
+        false,
+        None,
+        Some(state.path().to_path_buf()),
+    )
+    .unwrap();
+    let cfg_crit: Vec<_> = sec_rep
+        .findings
+        .iter()
+        .filter(|f| f.component == "src/config_wire.rs" && f.rule_id == "SEC-001" && f.severity == FindingSeverity::Critical)
+        .collect();
+    assert!(cfg_crit.is_empty(), "identifier RHS and #[cfg(test)] must not produce critical SEC-001: {cfg_crit:?}");
+    assert!(
+        sec_rep
+            .findings
+            .iter()
+            .any(|f| f.component == "src/config_wire.rs" && f.rule_id == "SEC-001" && f.severity == FindingSeverity::Low),
+        "expected #[cfg(test)] token to be recorded at low severity"
+    );
+    assert!(
+        sec_rep
+            .findings
+            .iter()
+            .any(|f| f.component == "src/leaked_literal.rs" && f.rule_id == "SEC-001" && f.severity == FindingSeverity::Critical),
+        "expected quoted hardcoded api_key literal to remain critical SEC-001"
+    );
 }

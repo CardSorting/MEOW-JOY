@@ -229,6 +229,24 @@ impl DeterministicSecretRedactor {
         }
         out.into_owned()
     }
+
+    /// Returns `true` when `redacted` ONLY triggered the generic `[REDACTED:secret_value]` rule
+    /// and the source-code line does NOT assign a quoted string literal (e.g., `cfg.api_key = route.api_key`
+    /// or `private let apiKey = NSSecureTextField()`).
+    pub fn is_unquoted_code_kv_only(original: &str, redacted: &str) -> bool {
+        if !redacted.contains("[REDACTED:secret_value]") {
+            return false;
+        }
+        let without_kv = redacted.replace("[REDACTED:secret_value]", "");
+        if without_kv.contains("[REDACTED:") {
+            return false;
+        }
+        static QUOTED_KV_RE: OnceLock<Regex> = OnceLock::new();
+        let quoted_re = QUOTED_KV_RE.get_or_init(|| {
+            Regex::new(r#"(?i)["']?(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|secret[_-]?key)["']?\s*[:=]\s*(?:\\?"[^"\\\s]{12,}\\?"|\\?'[^'\\\s]{12,}\\?')"#).unwrap()
+        });
+        !quoted_re.is_match(original)
+    }
 }
 
 impl ISecretRedactor for DeterministicSecretRedactor {

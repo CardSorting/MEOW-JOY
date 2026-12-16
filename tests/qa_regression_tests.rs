@@ -90,7 +90,10 @@ fn qa_002_heal_rot_comment_safety_default_namespace_and_crlf() {
     assert_eq!(heal.total_changes, 6);
 
     let healed = fs::read_to_string(root.join("src/index.ts")).unwrap();
-    assert!(healed.contains("\r\n"), "CRLF line endings should be preserved");
+    assert!(
+        healed.contains("\r\n"),
+        "CRLF line endings should be preserved"
+    );
     assert!(healed.contains("import { used1 } from \"./dep.ts\";"));
     assert!(healed.contains("import { used2 } from \"./dep.ts\";"));
     assert!(healed.contains("import UsedDef from \"./dep.ts\";"));
@@ -119,13 +122,24 @@ fn qa_003_rejects_file_target_malformed_config_and_unmatched_scope() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
 
-    write_rel(root, "src/index.ts", "/** [LAYER: CORE] */\nexport const ok = 1;\n");
+    write_rel(
+        root,
+        "src/index.ts",
+        "/** [LAYER: CORE] */\nexport const ok = 1;\n",
+    );
 
     // 1. Passing a file instead of a directory must return Err for audit and heal
     let file_target = root.join("src/index.ts");
     let file_str = file_target.to_str().unwrap();
     assert!(
-        meow_joy::audit_project(file_str, &AuditOptions { use_cache: false, ..AuditOptions::default() }).is_err(),
+        meow_joy::audit_project(
+            file_str,
+            &AuditOptions {
+                use_cache: false,
+                ..AuditOptions::default()
+            }
+        )
+        .is_err(),
         "file target must not silently succeed"
     );
     assert!(
@@ -169,12 +183,36 @@ fn qa_004_rust_mod_tree_no_false_cycle_and_multiline_use_enforces_boundaries() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
 
-    write_rel(root, "Cargo.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n");
-    write_rel(root, "src/lib.rs", "// [LAYER: CORE]\npub mod core;\npub mod domain;\npub mod infrastructure;\n");
-    write_rel(root, "src/domain/mod.rs", "// [LAYER: DOMAIN]\npub mod types;\n");
-    write_rel(root, "src/domain/types.rs", "// [LAYER: DOMAIN]\npub struct Item;\n");
-    write_rel(root, "src/infrastructure/mod.rs", "// [LAYER: INFRASTRUCTURE]\npub mod db;\n");
-    write_rel(root, "src/infrastructure/db.rs", "// [LAYER: INFRASTRUCTURE]\npub fn connect() {}\n");
+    write_rel(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    );
+    write_rel(
+        root,
+        "src/lib.rs",
+        "// [LAYER: CORE]\npub mod core;\npub mod domain;\npub mod infrastructure;\n",
+    );
+    write_rel(
+        root,
+        "src/domain/mod.rs",
+        "// [LAYER: DOMAIN]\npub mod types;\n",
+    );
+    write_rel(
+        root,
+        "src/domain/types.rs",
+        "// [LAYER: DOMAIN]\npub struct Item;\n",
+    );
+    write_rel(
+        root,
+        "src/infrastructure/mod.rs",
+        "// [LAYER: INFRASTRUCTURE]\npub mod db;\n",
+    );
+    write_rel(
+        root,
+        "src/infrastructure/db.rs",
+        "// [LAYER: INFRASTRUCTURE]\npub fn connect() {}\n",
+    );
     write_rel(
         root,
         "src/core/mod.rs",
@@ -208,7 +246,10 @@ fn qa_004_rust_mod_tree_no_false_cycle_and_multiline_use_enforces_boundaries() {
     );
     assert_eq!(report.rot.dead_feature_island_count, 0);
     assert!(
-        report.violations.iter().any(|d| d.code == "SPI-205" && d.file == "src/core/beta.rs"),
+        report
+            .violations
+            .iter()
+            .any(|d| d.code == "SPI-205" && d.file == "src/core/beta.rs"),
         "grouped multiline `use crate::{{ infrastructure::db::connect }}` must trigger SPI-205, got {:?}",
         report.violations
     );
@@ -251,7 +292,11 @@ console.log(liveMain());
         .filter(|d| d.code == "SPI-114" && d.message.contains("DEPRECATED_DECLARATION"))
         .map(|d| d.message.as_str())
         .collect();
-    assert_eq!(dep_diags.len(), 1, "expected exactly 1 deprecated finding, got {dep_diags:?}");
+    assert_eq!(
+        dep_diags.len(),
+        1,
+        "expected exactly 1 deprecated finding, got {dep_diags:?}"
+    );
     assert!(dep_diags[0].contains("oldHelper"));
 }
 
@@ -272,10 +317,26 @@ import { b } from "./core/beta.jsx";
 console.log(ns.foo(), a, b);
 "#,
     );
-    write_rel(root, "src/core/index.ts", "/** [LAYER: CORE] */\nexport * as ns from \"./impl.ts\";\n");
-    write_rel(root, "src/core/impl.ts", "/** [LAYER: CORE] */\nexport function foo() { return 1; }\n");
-    write_rel(root, "src/core/alpha.mts", "/** [LAYER: CORE] */\nexport const a = 2;\n");
-    write_rel(root, "src/core/beta.tsx", "/** [LAYER: CORE] */\nexport const b = 3;\n");
+    write_rel(
+        root,
+        "src/core/index.ts",
+        "/** [LAYER: CORE] */\nexport * as ns from \"./impl.ts\";\n",
+    );
+    write_rel(
+        root,
+        "src/core/impl.ts",
+        "/** [LAYER: CORE] */\nexport function foo() { return 1; }\n",
+    );
+    write_rel(
+        root,
+        "src/core/alpha.mts",
+        "/** [LAYER: CORE] */\nexport const a = 2;\n",
+    );
+    write_rel(
+        root,
+        "src/core/beta.tsx",
+        "/** [LAYER: CORE] */\nexport const b = 3;\n",
+    );
 
     let report = meow_joy::audit_project(
         root.to_str().unwrap(),

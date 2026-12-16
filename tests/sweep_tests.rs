@@ -109,23 +109,33 @@ func TestCalculateTax(t *testing.T) {
     let ts_ws = &report.workspaces[0];
     assert!(ts_ws.detected_languages.contains(&"typescript".to_string()));
     assert!(ts_ws.detected_frameworks.contains(&"vitest".to_string()));
-    assert!(ts_ws
-        .findings
-        .iter()
-        .any(|f| f.kind == SweepFindingKind::FlakyHazard));
-    assert!(ts_ws
-        .findings
-        .iter()
-        .any(|f| f.kind == SweepFindingKind::LowValueNoAssertions));
-    assert!(ts_ws
-        .findings
-        .iter()
-        .any(|f| f.kind == SweepFindingKind::ExcessiveInfrastructure && f.file.contains("unused_helper")));
+    assert!(
+        ts_ws
+            .findings
+            .iter()
+            .any(|f| f.kind == SweepFindingKind::FlakyHazard)
+    );
+    assert!(
+        ts_ws
+            .findings
+            .iter()
+            .any(|f| f.kind == SweepFindingKind::LowValueNoAssertions)
+    );
+    assert!(
+        ts_ws
+            .findings
+            .iter()
+            .any(|f| f.kind == SweepFindingKind::ExcessiveInfrastructure
+                && f.file.contains("unused_helper"))
+    );
 
     // HARD CONTRACT PRESERVATION: DomainUnit vs CliContract must NEVER be marked safe_to_auto_apply
     for p in &ts_ws.proposals {
         if p.primary_boundary != p.redundant_boundaries[0] {
-            assert!(!p.safe_to_auto_apply, "cross-boundary proposal must never auto-apply");
+            assert!(
+                !p.safe_to_auto_apply,
+                "cross-boundary proposal must never auto-apply"
+            );
             assert_eq!(p.action, TestValueClass::Retain);
         }
     }
@@ -137,7 +147,10 @@ func TestCalculateTax(t *testing.T) {
     let go_ws = &report.workspaces[2];
     assert!(go_ws.detected_languages.contains(&"go".to_string()));
     assert!(go_ws.detected_frameworks.contains(&"go-test".to_string()));
-    assert_eq!(go_ws.classified_tests[0].contract_boundary, ContractBoundary::DomainUnit);
+    assert_eq!(
+        go_ws.classified_tests[0].contract_boundary,
+        ContractBoundary::DomainUnit
+    );
 }
 
 #[test]
@@ -181,15 +194,32 @@ fn validates_order_total_duplicate() {
 
     // 2. Mode B refuses without explicit authorization
     assert!(
-        meow_joy::sweep_apply(root_s, &[], false, false, false, Some(state.path().to_path_buf()))
-            .is_err()
+        meow_joy::sweep_apply(
+            root_s,
+            &[],
+            false,
+            false,
+            false,
+            Some(state.path().to_path_buf())
+        )
+        .is_err()
     );
 
     // 3. Dry-run preview does not mutate workspace
-    let dry = meow_joy::sweep_apply(root_s, &[], true, true, false, Some(state.path().to_path_buf()))
-        .unwrap();
+    let dry = meow_joy::sweep_apply(
+        root_s,
+        &[],
+        true,
+        true,
+        false,
+        Some(state.path().to_path_buf()),
+    )
+    .unwrap();
     assert_eq!(dry.measured_tests_removed, 1);
-    assert_eq!(fs::read_to_string(root.join("tests/orders_test.rs")).unwrap(), original_content);
+    assert_eq!(
+        fs::read_to_string(root.join("tests/orders_test.rs")).unwrap(),
+        original_content
+    );
 
     // 4. Reject proposal -> next scan marks REJECTED_KNOWN and disables auto-apply
     let rej = meow_joy::sweep_reject(
@@ -202,22 +232,36 @@ fn validates_order_total_duplicate() {
     assert_eq!(rej.decision, "REJECTED");
 
     let scan_after_reject =
-        meow_joy::sweep_workspaces(&[root_s.to_string()], Some(state.path().to_path_buf())).unwrap();
-    assert_eq!(scan_after_reject.workspaces[0].proposals[0].status, "REJECTED_KNOWN");
+        meow_joy::sweep_workspaces(&[root_s.to_string()], Some(state.path().to_path_buf()))
+            .unwrap();
+    assert_eq!(
+        scan_after_reject.workspaces[0].proposals[0].status,
+        "REJECTED_KNOWN"
+    );
     assert!(!scan_after_reject.workspaces[0].proposals[0].safe_to_auto_apply);
 
     // 5. Modifying the file invalidates the rejection automatically (hash-validated knowledge!)
     let modified_content = format!("{original_content}\n// touched\n");
     write_rel(root, "tests/orders_test.rs", &modified_content);
     let scan_after_edit =
-        meow_joy::sweep_workspaces(&[root_s.to_string()], Some(state.path().to_path_buf())).unwrap();
-    assert_eq!(scan_after_edit.workspaces[0].proposals[0].status, "PROPOSED");
+        meow_joy::sweep_workspaces(&[root_s.to_string()], Some(state.path().to_path_buf()))
+            .unwrap();
+    assert_eq!(
+        scan_after_edit.workspaces[0].proposals[0].status,
+        "PROPOSED"
+    );
     assert!(scan_after_edit.workspaces[0].proposals[0].safe_to_auto_apply);
 
     // 6. Controlled Mode B apply removes only the redundant duplicate & records snapshot
-    let applied =
-        meow_joy::sweep_apply(root_s, &[], true, false, false, Some(state.path().to_path_buf()))
-            .unwrap();
+    let applied = meow_joy::sweep_apply(
+        root_s,
+        &[],
+        true,
+        false,
+        false,
+        Some(state.path().to_path_buf()),
+    )
+    .unwrap();
     assert_eq!(applied.files_modified, 1);
     assert_eq!(applied.measured_tests_removed, 1);
     assert!(!applied.rolled_back);
@@ -249,7 +293,11 @@ fn mode_b_auto_rolls_back_when_verification_fails() {
         "Cargo.toml",
         "[package]\nname = \"verify_rb_demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     );
-    write_rel(root, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+    write_rel(
+        root,
+        "src/lib.rs",
+        "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+    );
     let test_src = r#"use verify_rb_demo::add;
 
 #[test]
@@ -275,10 +323,19 @@ fn intentional_failure_triggers_rollback() {
 "#;
     write_rel(root, "tests/math_test.rs", test_src);
 
-    let applied =
-        meow_joy::sweep_apply(root_s, &[], true, false, true, Some(state.path().to_path_buf()))
-            .unwrap();
-    assert!(applied.rolled_back, "failed verification must trigger automatic rollback");
+    let applied = meow_joy::sweep_apply(
+        root_s,
+        &[],
+        true,
+        false,
+        true,
+        Some(state.path().to_path_buf()),
+    )
+    .unwrap();
+    assert!(
+        applied.rolled_back,
+        "failed verification must trigger automatic rollback"
+    );
     assert_eq!(applied.verification_status, "FAILED_ROLLED_BACK");
     assert_eq!(
         fs::read_to_string(root.join("tests/math_test.rs")).unwrap(),
@@ -288,4 +345,77 @@ fn intentional_failure_triggers_rollback() {
 
     let kb = meow_joy::sweep_history(root_s, Some(state.path().to_path_buf())).unwrap();
     assert!(kb.decisions.iter().any(|d| d.decision == "FAILED_ROLLBACK"));
+}
+
+#[test]
+fn preserves_structurally_identical_tests_with_distinct_literals() {
+    let ws = TempDir::new().unwrap();
+    let state = TempDir::new().unwrap();
+    let root = ws.path();
+    let root_s = root.to_str().unwrap();
+
+    // Two Python tests with identical control-flow/structure but distinct SQL fixture paths & expected strings,
+    // plus two genuinely identical tests with the exact same literals.
+    write_rel(
+        root,
+        "tests/test_sql_fixtures.py",
+        r#"def test_billing_proc_a():
+    sql = open("database/billing_a.sql").read()
+    assert "UPDLOCK" in sql
+    assert "HOLDLOCK" in sql
+    assert "billing_a_proc" in sql
+
+def test_billing_proc_b():
+    sql = open("database/billing_b.sql").read()
+    assert "UPDLOCK" in sql
+    assert "HOLDLOCK" in sql
+    assert "billing_b_proc" in sql
+
+def test_identical_one():
+    payload = open("database/shared_check.sql").read()
+    assert "SELECT 1" in payload
+    assert "WITH (NOLOCK)" not in payload
+    assert len(payload) > 10
+
+def test_identical_two():
+    payload = open("database/shared_check.sql").read()
+    assert "SELECT 1" in payload
+    assert "WITH (NOLOCK)" not in payload
+    assert len(payload) > 10
+"#,
+    );
+
+    let report =
+        meow_joy::sweep_workspaces(&[root_s.to_string()], Some(state.path().to_path_buf()))
+            .unwrap();
+    let ws_rep = &report.workspaces[0];
+
+    let distinct_lit_proposals: Vec<_> = ws_rep
+        .proposals
+        .iter()
+        .filter(|p| {
+            p.preservation_notes
+                .contains("PRESERVED DISTINCT TEST LITERALS")
+        })
+        .collect();
+    assert!(
+        !distinct_lit_proposals.is_empty(),
+        "must preserve structurally identical tests that exercise distinct SQL/fixture literals"
+    );
+    for p in distinct_lit_proposals {
+        assert!(!p.safe_to_auto_apply);
+        assert_eq!(p.action, TestValueClass::Retain);
+        assert!(!p.potentially_lost_guarantees.is_empty());
+    }
+
+    let true_dup_proposals: Vec<_> = ws_rep
+        .proposals
+        .iter()
+        .filter(|p| p.safe_to_auto_apply)
+        .collect();
+    assert_eq!(
+        true_dup_proposals.len(),
+        1,
+        "genuinely identical tests with matching literals should remain safe_to_auto_apply"
+    );
 }

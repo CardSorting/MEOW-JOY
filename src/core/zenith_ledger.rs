@@ -56,10 +56,9 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, Z: IZenithStore> ZenithLedger<
         summary: String,
         use_cache: bool,
     ) -> Result<(ZenithSession, ZenithObservation), String> {
-        let mut session = self
-            .store
-            .load_session(session_id)?
-            .ok_or_else(|| format!("Zenith session `{session_id}` not found. Run `meow-joy zenith start` first."))?;
+        let mut session = self.store.load_session(session_id)?.ok_or_else(|| {
+            format!("Zenith session `{session_id}` not found. Run `meow-joy zenith start` first.")
+        })?;
 
         if session.status != "active" {
             return Err(format!(

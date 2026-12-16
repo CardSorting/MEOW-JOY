@@ -84,7 +84,10 @@ fn diagnostic_to_finding(diag: &Diagnostic) -> Option<SpiderCheckFinding> {
         Severity::Info => return None,
     };
     let remediation = if diag.remediation.trim().is_empty() {
-        format!("Review {} and remediate the architectural finding.", diag.code)
+        format!(
+            "Review {} and remediate the architectural finding.",
+            diag.code
+        )
     } else {
         diag.remediation.clone()
     };
@@ -116,7 +119,11 @@ pub fn run_spider_check<S: IWorkspaceScanner, C: IAnalysisCache>(
         requested_paths
             .iter()
             .take(MAX_REQUESTED_FILES)
-            .map(|p| normalize_slashes(p.trim()).trim_start_matches("./").to_string())
+            .map(|p| {
+                normalize_slashes(p.trim())
+                    .trim_start_matches("./")
+                    .to_string()
+            })
             .collect()
     };
 
@@ -134,7 +141,9 @@ pub fn run_spider_check<S: IWorkspaceScanner, C: IAnalysisCache>(
         incomplete = true;
         push_limitation(
             &mut coverage.limitations,
-            format!("Requested {extra} more path(s) than the {MAX_REQUESTED_FILES}-file check cap."),
+            format!(
+                "Requested {extra} more path(s) than the {MAX_REQUESTED_FILES}-file check cap."
+            ),
         );
     }
 
@@ -185,11 +194,15 @@ pub fn run_spider_check<S: IWorkspaceScanner, C: IAnalysisCache>(
             };
             for imp in &analysis.imports {
                 if is_local_import_specifier(&imp.specifier) {
-                    coverage.relative_imports =
-                        coverage.relative_imports.saturating_add(1).min(MAX_COUNT_BOUND);
+                    coverage.relative_imports = coverage
+                        .relative_imports
+                        .saturating_add(1)
+                        .min(MAX_COUNT_BOUND);
                 } else {
-                    coverage.external_imports =
-                        coverage.external_imports.saturating_add(1).min(MAX_COUNT_BOUND);
+                    coverage.external_imports = coverage
+                        .external_imports
+                        .saturating_add(1)
+                        .min(MAX_COUNT_BOUND);
                 }
             }
             scannable_targets.push(rel.clone());

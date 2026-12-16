@@ -6,11 +6,10 @@ use crate::infrastructure::hygiene_ops::run_command_with_timeout;
 use crate::plumbing::hash_utils::fnv1a_32;
 use crate::plumbing::project_run_diagnostics::infer_node_script_preview_url;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::net::{SocketAddr, TcpListener as StdTcpListener};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomRunTarget {

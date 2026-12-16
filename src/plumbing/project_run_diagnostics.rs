@@ -2,7 +2,7 @@
 //! Deterministic console ANSI stripping, loopback preview URL extraction, port flag rewriting,
 //! and actionable project-run failure diagnostics.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Structured, deterministic classification of a failed project run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -571,7 +571,15 @@ fn extract_port_from_error(clean: &str) -> Option<u16> {
             || lower.contains("address already in use")
             || lower.contains("port ")
         {
-            for kw in ["port ", "[::1]:", "[::]:", ":::", "127.0.0.1:", "0.0.0.0:", "localhost:"] {
+            for kw in [
+                "port ",
+                "[::1]:",
+                "[::]:",
+                ":::",
+                "127.0.0.1:",
+                "0.0.0.0:",
+                "localhost:",
+            ] {
                 if let Some(p) = extract_port_after_keyword(&lower, kw) {
                     return Some(p);
                 }

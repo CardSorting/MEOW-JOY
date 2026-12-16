@@ -18,7 +18,12 @@ pub fn extract_bypass_directives(content: &str) -> BypassInfo {
     let ignore_tag = "@joyzoning-ignore";
     for line in content.lines() {
         let t = line.trim();
-        if !(t.starts_with("//") || t.starts_with("/*") || t.starts_with('*') || t.starts_with('#') || t.starts_with("<!--")) {
+        if !(t.starts_with("//")
+            || t.starts_with("/*")
+            || t.starts_with('*')
+            || t.starts_with('#')
+            || t.starts_with("<!--"))
+        {
             continue;
         }
         if t.contains(tag) {
@@ -106,7 +111,9 @@ pub fn analyze_polyglot_file(
         if is_rust && rust_test_block_depth > 0 {
             let opens = trimmed.bytes().filter(|&b| b == b'{').count();
             let closes = trimmed.bytes().filter(|&b| b == b'}').count();
-            rust_test_block_depth = rust_test_block_depth.saturating_add(opens).saturating_sub(closes);
+            rust_test_block_depth = rust_test_block_depth
+                .saturating_add(opens)
+                .saturating_sub(closes);
             continue;
         }
         if is_rust && trimmed.starts_with("#[cfg(test)]") {
@@ -151,19 +158,51 @@ pub fn analyze_polyglot_file(
                 &mut rot,
                 &mut class_count,
             );
-            if brace_depth == 0 && (trimmed.starts_with("static mut ") || trimmed.starts_with("pub static mut ")) {
-                metrics.mutable_top_level_bindings.push((trimmed.to_string(), line_no));
+            if brace_depth == 0
+                && (trimmed.starts_with("static mut ") || trimmed.starts_with("pub static mut "))
+            {
+                metrics
+                    .mutable_top_level_bindings
+                    .push((trimmed.to_string(), line_no));
             }
         } else if is_python {
-            extract_python_line(trimmed, line_no, &mut imports, &mut exports, &mut class_count);
+            extract_python_line(
+                trimmed,
+                line_no,
+                &mut imports,
+                &mut exports,
+                &mut class_count,
+            );
         } else if is_go {
-            extract_go_line(trimmed, line_no, &mut in_go_import_block, &mut imports, &mut exports, &mut class_count);
+            extract_go_line(
+                trimmed,
+                line_no,
+                &mut in_go_import_block,
+                &mut imports,
+                &mut exports,
+                &mut class_count,
+            );
         } else if is_swift {
-            extract_swift_line(trimmed, line_no, &mut imports, &mut exports, &mut class_count);
+            extract_swift_line(
+                trimmed,
+                line_no,
+                &mut imports,
+                &mut exports,
+                &mut class_count,
+            );
         } else if is_js_like {
-            extract_js_fallback_line(trimmed, line_no, &mut imports, &mut exports, &mut class_count);
+            extract_js_fallback_line(
+                trimmed,
+                line_no,
+                &mut imports,
+                &mut exports,
+                &mut class_count,
+            );
         } else if matches!(extension, ".java" | ".c" | ".cpp" | ".h" | ".hpp") {
-            if let Some(spec) = trimmed.strip_prefix("import ").and_then(|s| s.strip_suffix(';')) {
+            if let Some(spec) = trimmed
+                .strip_prefix("import ")
+                .and_then(|s| s.strip_suffix(';'))
+            {
                 imports.push(ParsedImport {
                     specifier: spec.trim().to_string(),
                     line: line_no,
@@ -172,7 +211,9 @@ pub fn analyze_polyglot_file(
                     is_mod_decl: false,
                 });
             } else if let Some(rest) = trimmed.strip_prefix("#include ") {
-                let spec = rest.trim().trim_matches(|c| c == '"' || c == '<' || c == '>');
+                let spec = rest
+                    .trim()
+                    .trim_matches(|c| c == '"' || c == '<' || c == '>');
                 if !spec.is_empty() {
                     imports.push(ParsedImport {
                         specifier: spec.to_string(),
@@ -192,8 +233,10 @@ pub fn analyze_polyglot_file(
 
     // Commented-out code & unreachable branch checks for code files
     if !matches!(extension, ".md" | ".json" | ".yaml" | ".yml" | ".toml") {
-        rot.legacy_sediment.extend(detect_commented_out_code(content));
-        rot.legacy_sediment.extend(detect_unreachable_branches_and_tails(content));
+        rot.legacy_sediment
+            .extend(detect_commented_out_code(content));
+        rot.legacy_sediment
+            .extend(detect_unreachable_branches_and_tails(content));
     }
 
     let denom = code_lines.max(1) as f64;
@@ -454,7 +497,10 @@ fn extract_python_line(
                 });
             }
         }
-    } else if let Some(rest) = trimmed.strip_prefix("def ").or_else(|| trimmed.strip_prefix("async def ")) {
+    } else if let Some(rest) = trimmed
+        .strip_prefix("def ")
+        .or_else(|| trimmed.strip_prefix("async def "))
+    {
         let name = extract_ident(rest);
         if !name.is_empty() && !name.starts_with('_') {
             exports.push(ParsedExport {
@@ -545,7 +591,16 @@ fn extract_swift_line(
             });
         }
     }
-    for kw in ["final class ", "public class ", "class ", "public struct ", "struct ", "public enum ", "enum ", "protocol "] {
+    for kw in [
+        "final class ",
+        "public class ",
+        "class ",
+        "public struct ",
+        "struct ",
+        "public enum ",
+        "enum ",
+        "protocol ",
+    ] {
         if let Some(rest) = trimmed.strip_prefix(kw) {
             let name = extract_ident(rest);
             if !name.is_empty() {
@@ -568,7 +623,9 @@ fn extract_js_fallback_line(
     exports: &mut Vec<ParsedExport>,
     class_count: &mut usize,
 ) {
-    if (trimmed.starts_with("import ") || trimmed.starts_with("export ")) && trimmed.contains(" from ") {
+    if (trimmed.starts_with("import ") || trimmed.starts_with("export "))
+        && trimmed.contains(" from ")
+    {
         if let Some(spec) = extract_quoted_string(trimmed.rsplit(" from ").next().unwrap_or("")) {
             imports.push(ParsedImport {
                 specifier: spec,
@@ -608,7 +665,13 @@ fn extract_ident(s: &str) -> &str {
 }
 
 fn extract_quoted_string(s: &str) -> Option<String> {
-    let quote = if s.contains('"') { '"' } else if s.contains('\'') { '\'' } else { return None };
+    let quote = if s.contains('"') {
+        '"'
+    } else if s.contains('\'') {
+        '\''
+    } else {
+        return None;
+    };
     let start = s.find(quote)? + 1;
     let end = s[start..].find(quote)?;
     Some(s[start..start + end].to_string())

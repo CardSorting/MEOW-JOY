@@ -37,14 +37,17 @@ pub fn sweep_and_seal_visuals_and_docs(
 ) -> Result<VisualSweepReport, String> {
     let root = Path::new(root_dir);
     if !root.exists() || !root.is_dir() {
-        return Err(format!("Target workspace directory does not exist: {root_dir}"));
+        return Err(format!(
+            "Target workspace directory does not exist: {root_dir}"
+        ));
     }
     let canon_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let archive_dir = explicit_archive_dir
         .map(PathBuf::from)
         .unwrap_or_else(|| default_archive_dir(&canon_root));
 
-    let (workspace_paths, referenced_paths) = scan_active_docs_and_visuals(&canon_root, &archive_dir);
+    let (workspace_paths, referenced_paths) =
+        scan_active_docs_and_visuals(&canon_root, &archive_dir);
     let (candidates, preserved_active_count) =
         plan_visual_doc_sweep(&workspace_paths, &referenced_paths, include_orphans);
 
@@ -63,8 +66,7 @@ pub fn sweep_and_seal_visuals_and_docs(
     }
 
     let staged = stage_candidates_for_archive(&canon_root, &candidates)?;
-    let (bundle_dir, manifest) =
-        write_and_seal_bundle(&canon_root, &archive_dir, &staged, reason)?;
+    let (bundle_dir, manifest) = write_and_seal_bundle(&canon_root, &archive_dir, &staged, reason)?;
 
     // Phase 4: Only AFTER verified archive + read-only seal succeeds, remove superseded active originals.
     for (src, _, _) in &staged {
@@ -115,8 +117,8 @@ fn stage_candidates_for_archive(
         if meta.file_type().is_symlink() || !meta.is_file() {
             continue;
         }
-        let bytes = fs::read(&canon_src)
-            .map_err(|e| format!("Failed to read '{}': {e}", cand.path))?;
+        let bytes =
+            fs::read(&canon_src).map_err(|e| format!("Failed to read '{}': {e}", cand.path))?;
         let digest = blake3_hex(&bytes);
         staged.push((
             canon_src,
@@ -136,7 +138,11 @@ fn stage_candidates_for_archive(
     Ok(staged)
 }
 
-fn allocate_bundle_dir(archive_dir: &Path, epoch_secs: u64, merkle_root: &str) -> (String, PathBuf) {
+fn allocate_bundle_dir(
+    archive_dir: &Path,
+    epoch_secs: u64,
+    merkle_root: &str,
+) -> (String, PathBuf) {
     let short_hash = &merkle_root[..merkle_root.len().min(10)];
     let mut seal_id = format!("seal-{epoch_secs}-{short_hash}");
     let mut bundle_dir = archive_dir.join(&seal_id);
@@ -176,7 +182,10 @@ fn write_and_seal_bundle(
         let dest = bundle_dir.join(&entry.archived_rel_path);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| {
-                format!("Failed to create archive parent '{}': {e}", parent.display())
+                format!(
+                    "Failed to create archive parent '{}': {e}",
+                    parent.display()
+                )
             })?;
         }
         atomic_write_file_raw(&dest, payload)?;
@@ -243,7 +252,12 @@ pub fn verify_visual_archive(
     }
 
     let mut bundle_dirs: Vec<PathBuf> = fs::read_dir(&archive_dir)
-        .map_err(|e| format!("Failed to read archive dir '{}': {e}", archive_dir.display()))?
+        .map_err(|e| {
+            format!(
+                "Failed to read archive dir '{}': {e}",
+                archive_dir.display()
+            )
+        })?
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_dir())
@@ -335,12 +349,18 @@ fn verify_single_bundle(bdir: &Path, seal_path: &Path) -> ArchiveBundleStatus {
 
 fn verify_archived_entry(bdir: &Path, entry: &ArchivedAssetEntry, issues: &mut Vec<String>) {
     if entry.archived_rel_path.contains("..") {
-        issues.push(format!("Unsafe archived path '{}'", entry.archived_rel_path));
+        issues.push(format!(
+            "Unsafe archived path '{}'",
+            entry.archived_rel_path
+        ));
         return;
     }
     let fpath = bdir.join(&entry.archived_rel_path);
     if !fpath.is_file() {
-        issues.push(format!("Missing archived file '{}'", entry.archived_rel_path));
+        issues.push(format!(
+            "Missing archived file '{}'",
+            entry.archived_rel_path
+        ));
         return;
     }
     if fs::metadata(&fpath)

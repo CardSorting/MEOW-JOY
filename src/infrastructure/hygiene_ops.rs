@@ -5,8 +5,8 @@
 
 use crate::domain::hygiene_models::{HygieneLedgerState, HygieneSchedulePolicy};
 use crate::plumbing::hygiene_utils::{
-    is_safe_relative_sweep_path, is_sweep_trash_dir_name, parse_df_pk_output, parse_du_sk_output,
-    parse_lsof_cwd_output, SWEEP_TRASH_PREFIX,
+    SWEEP_TRASH_PREFIX, is_safe_relative_sweep_path, is_sweep_trash_dir_name, parse_df_pk_output,
+    parse_du_sk_output, parse_lsof_cwd_output,
 };
 use crate::plumbing::rot_healer::blake3_hex;
 use fs2::FileExt;
@@ -170,7 +170,10 @@ pub fn save_hygiene_ledger(
     fs::create_dir_all(&dir).map_err(|e| format!("create hygiene state dir: {e}"))?;
     let path = dir.join("hygiene_state.json");
     let seq = LEDGER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = dir.join(format!("hygiene_state.json.tmp.{}.{seq}", std::process::id()));
+    let tmp = dir.join(format!(
+        "hygiene_state.json.tmp.{}.{seq}",
+        std::process::id()
+    ));
     let body = serde_json::to_string_pretty(state)
         .map_err(|e| format!("serialize hygiene ledger: {e}"))?;
     let mut f = fs::File::create(&tmp).map_err(|e| format!("create temp ledger: {e}"))?;
@@ -194,13 +197,18 @@ pub fn merge_repo_hygiene_override(
         workspace_root.join(".meow-joy").join("hygiene.json"),
         workspace_root.join(".heav3ns").join("hygiene.json"),
     ];
-    let Some(cfg_path) = candidates.into_iter().find(|p| fs::symlink_metadata(p).is_ok()) else {
+    let Some(cfg_path) = candidates
+        .into_iter()
+        .find(|p| fs::symlink_metadata(p).is_ok())
+    else {
         return (base.clone().sanitized(), warnings);
     };
     let Ok(meta) = fs::symlink_metadata(&cfg_path) else {
         return (base.clone().sanitized(), warnings);
     };
-    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_REPO_HYGIENE_CONFIG_BYTES
+    if meta.file_type().is_symlink()
+        || !meta.is_file()
+        || meta.len() > MAX_REPO_HYGIENE_CONFIG_BYTES
     {
         warnings.push(format!(
             "Ignored hygiene override '{}': symlink, non-file, or exceeds 16KB limit",
@@ -209,7 +217,10 @@ pub fn merge_repo_hygiene_override(
         return (base.clone().sanitized(), warnings);
     }
     let Ok(raw) = fs::read_to_string(&cfg_path) else {
-        warnings.push(format!("Failed to read hygiene override '{}'", cfg_path.display()));
+        warnings.push(format!(
+            "Failed to read hygiene override '{}'",
+            cfg_path.display()
+        ));
         return (base.clone().sanitized(), warnings);
     };
     let val = match serde_json::from_str::<serde_json::Value>(&raw) {
@@ -300,7 +311,11 @@ fn try_acquire_existing_flock(lock_file: &Path) -> Result<Option<BuildDirLockGua
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Ok(None);
     }
-    let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(lock_file) else {
+    let Ok(file) = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_file)
+    else {
         return Err(());
     };
     if file.try_lock_exclusive().is_err() {
@@ -346,7 +361,11 @@ pub fn resolve_git_dir(workspace_root: &Path) -> Option<PathBuf> {
             return None;
         }
         let p = PathBuf::from(target);
-        let resolved = if p.is_absolute() { p } else { workspace_root.join(p) };
+        let resolved = if p.is_absolute() {
+            p
+        } else {
+            workspace_root.join(p)
+        };
         if resolved.is_dir() {
             return Some(resolved);
         }
@@ -396,7 +415,9 @@ pub fn batch_tracked_git_paths(workspace_root: &Path, rel_paths: &[String]) -> H
     }
     for chunk in rel_paths.chunks(64) {
         let mut cmd = Command::new("git");
-        cmd.arg("-C").arg(workspace_root).args(["ls-files", "-z", "--"]);
+        cmd.arg("-C")
+            .arg(workspace_root)
+            .args(["ls-files", "-z", "--"]);
         for rel in chunk {
             cmd.arg(rel.trim_end_matches('/'));
         }
@@ -609,13 +630,20 @@ pub fn remove_confined_target(canon_workspace_root: &Path, rel_path: &str) -> Re
             .map_err(|e| format!("remove_file '{}': {e}", canon_target.display()));
     }
 
-    let target_name = canon_target.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let target_name = canon_target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
     let build_locks = try_acquire_build_dir_locks(&canon_target, target_name)
         .ok_or_else(|| format!("Active compiler lock acquired on '{rel_path}'; skipping sweep"))?;
     if !is_sweep_trash_dir_name(target_name) {
         if let Some(parent) = canon_target.parent() {
             let seq = TRASH_SEQ.fetch_add(1, Ordering::Relaxed);
-            let trash_name = format!("{SWEEP_TRASH_PREFIX}{}-{}-{seq}", std::process::id(), now_ms());
+            let trash_name = format!(
+                "{SWEEP_TRASH_PREFIX}{}-{}-{seq}",
+                std::process::id(),
+                now_ms()
+            );
             let trash_path = parent.join(trash_name);
             if fs::rename(&canon_target, &trash_path).is_ok() {
                 drop(build_locks);
@@ -756,7 +784,9 @@ pub fn detect_long_running_workspace_processes(canon_workspace_root: &Path) -> V
         };
         if matches_ws {
             let preview: String = args.chars().take(96).collect();
-            advisories.push(format!("PID {pid} running for {etime}: {preview} (left untouched)"));
+            advisories.push(format!(
+                "PID {pid} running for {etime}: {preview} (left untouched)"
+            ));
             if advisories.len() >= 5 {
                 break;
             }

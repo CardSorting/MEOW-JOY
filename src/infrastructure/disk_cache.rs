@@ -101,16 +101,14 @@ pub fn lookup_hot_docs_report(
         .ok()?
         .get(cache_key)
         .cloned()?;
-    let resolved_cfg = cfg_path
-        .map(PathBuf::from)
-        .or_else(|| {
-            [
-                root.join(".meow-joy").join("docs.config.json"),
-                root.join("docs.config.json"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-        });
+    let resolved_cfg = cfg_path.map(PathBuf::from).or_else(|| {
+        [
+            root.join(".meow-joy").join("docs.config.json"),
+            root.join("docs.config.json"),
+        ]
+        .into_iter()
+        .find(|p| p.is_file())
+    });
     let cur_cfg = resolved_cfg.as_ref().and_then(disk_stat_stamp);
     if cur_cfg == entry.cfg_stamp && is_workspace_contents_fresh_on_disk(&entry.root) {
         REPORT_L1_HITS.fetch_add(1, Ordering::Relaxed);
@@ -131,16 +129,14 @@ pub fn store_hot_docs_report(
 ) {
     let canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let _ = get_or_build_workspace_index(&canon);
-    let resolved_cfg = cfg_path
-        .map(PathBuf::from)
-        .or_else(|| {
-            [
-                canon.join(".meow-joy").join("docs.config.json"),
-                canon.join("docs.config.json"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-        });
+    let resolved_cfg = cfg_path.map(PathBuf::from).or_else(|| {
+        [
+            canon.join(".meow-joy").join("docs.config.json"),
+            canon.join("docs.config.json"),
+        ]
+        .into_iter()
+        .find(|p| p.is_file())
+    });
     let cfg_stamp = resolved_cfg.as_ref().and_then(disk_stat_stamp);
     if let Ok(mut g) = hot_docs_report_cache().write() {
         if g.len() >= MAX_HOT_REPORTS && !g.contains_key(&cache_key) {
@@ -170,7 +166,10 @@ pub fn evict_hot_reports_for_path(path: &Path) {
 }
 
 pub fn report_hot_cache_stats() -> (usize, u64, u64) {
-    let a = hot_audit_report_cache().read().map(|g| g.len()).unwrap_or(0);
+    let a = hot_audit_report_cache()
+        .read()
+        .map(|g| g.len())
+        .unwrap_or(0);
     let d = hot_docs_report_cache().read().map(|g| g.len()).unwrap_or(0);
     (
         a + d,
@@ -204,10 +203,7 @@ fn disk_stat_stamp(path: &PathBuf) -> Option<(u64, u128)> {
 
 /// Returns process-wide L1 hot cache metrics for diagnostics and `cache.stats`.
 pub fn analysis_hot_cache_stats() -> (usize, u64, u64) {
-    let repos = hot_analysis_cache()
-        .read()
-        .map(|g| g.len())
-        .unwrap_or(0);
+    let repos = hot_analysis_cache().read().map(|g| g.len()).unwrap_or(0);
     (
         repos,
         L1_HITS.load(Ordering::Relaxed),
@@ -252,7 +248,8 @@ impl BinaryDiskCache {
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_else(|_| root_dir.to_string());
         let repo_key = blake3_hex(canonical.as_bytes());
-        self.cache_root.join(format!("repo-{}.bin", &repo_key[..16]))
+        self.cache_root
+            .join(format!("repo-{}.bin", &repo_key[..16]))
     }
 }
 
@@ -301,11 +298,7 @@ impl IAnalysisCache for BinaryDiskCache {
         snapshot.entries
     }
 
-    fn save(
-        &self,
-        root_dir: &str,
-        entries: &HashMap<String, FileAnalysis>,
-    ) -> Result<(), String> {
+    fn save(&self, root_dir: &str, entries: &HashMap<String, FileAnalysis>) -> Result<(), String> {
         let path = self.cache_file_for(root_dir);
         let snapshot = CacheSnapshot {
             schema_version: CACHE_SCHEMA_VERSION,

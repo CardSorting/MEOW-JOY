@@ -157,7 +157,11 @@ pub fn start_zenith_session(
     };
 
     let next_directive = if should_continue {
-        Some(build_pass_directive(&ZENITH_TIERS[initial_tier], report, None))
+        Some(build_pass_directive(
+            &ZENITH_TIERS[initial_tier],
+            report,
+            None,
+        ))
     } else {
         None
     };
@@ -247,7 +251,11 @@ pub fn judge_zenith_pass(
                 false,
                 format!(
                     "Regression persisted across {} repair pass(es) (tests_passed={:?}, blockers={}, rot={}, bypasses={}); rollback recommended.",
-                    session.regression_streak, tests_passed, blockers, rot_count, report.summary.bypassed_count
+                    session.regression_streak,
+                    tests_passed,
+                    blockers,
+                    rot_count,
+                    report.summary.bypassed_count
                 ),
                 session.current_tier_index,
             )
@@ -257,7 +265,13 @@ pub fn judge_zenith_pass(
                 true,
                 format!(
                     "Regression detected (tests_passed={:?}, blockers {}->{}, rot {}->{}, bypasses {}->{}); mandatory focused repair pass required.",
-                    tests_passed, prev.blocker_count, blockers, prev.rot_count, rot_count, prev.bypassed_count, report.summary.bypassed_count
+                    tests_passed,
+                    prev.blocker_count,
+                    blockers,
+                    prev.rot_count,
+                    rot_count,
+                    prev.bypassed_count,
+                    report.summary.bypassed_count
                 ),
                 session.current_tier_index,
             )
@@ -292,7 +306,10 @@ pub fn judge_zenith_pass(
             (
                 "HALT_MAX_PASSES".to_string(),
                 false,
-                format!("Reached bounded max passes ({}). Stopping to prevent unbounded churn.", session.policy.max_passes),
+                format!(
+                    "Reached bounded max passes ({}). Stopping to prevent unbounded churn.",
+                    session.policy.max_passes
+                ),
                 session.current_tier_index,
             )
         } else if pass_gravity < session.policy.min_gravity {
@@ -418,7 +435,13 @@ mod tests {
     };
     use std::collections::BTreeMap;
 
-    fn mock_report(merkle: &str, stability: f64, rot: f64, blockers: usize, bypassed: usize) -> AuditReport {
+    fn mock_report(
+        merkle: &str,
+        stability: f64,
+        rot: f64,
+        blockers: usize,
+        bypassed: usize,
+    ) -> AuditReport {
         let violations = (0..blockers)
             .map(|i| Diagnostic {
                 finding_id: format!("f_{i}_{merkle}"),
@@ -438,7 +461,11 @@ mod tests {
             summary: AuditSummary {
                 passed: blockers == 0,
                 theme: "zenith".into(),
-                status: if blockers == 0 { "SOVEREIGN".into() } else { "VIOLATION".into() },
+                status: if blockers == 0 {
+                    "SOVEREIGN".into()
+                } else {
+                    "VIOLATION".into()
+                },
                 stability_score: stability,
                 rot_index: rot,
                 total_files: 5,
@@ -465,7 +492,10 @@ mod tests {
             "deep",
             ".",
             &clean,
-            ZenithPolicy { deep: true, ..ZenithPolicy::default() },
+            ZenithPolicy {
+                deep: true,
+                ..ZenithPolicy::default()
+            },
         );
         assert_eq!(s_deep.status, "active");
         let obs_stalled = judge_zenith_pass(&mut s_deep, &clean, Some(true), "no-op".into());
@@ -491,7 +521,11 @@ mod tests {
             "grav",
             ".",
             &r_a,
-            ZenithPolicy { min_gravity: 50.0, plateau_limit: 1, ..ZenithPolicy::default() },
+            ZenithPolicy {
+                min_gravity: 50.0,
+                plateau_limit: 1,
+                ..ZenithPolicy::default()
+            },
         );
         let og = judge_zenith_pass(&mut s_grav, &r_b, Some(true), "small gain".into());
         assert_eq!(og.verdict, "STOP_GRAVITY_EXHAUSTED");
@@ -501,7 +535,10 @@ mod tests {
             "max",
             ".",
             &r_a,
-            ZenithPolicy { max_passes: 1, ..ZenithPolicy::default() },
+            ZenithPolicy {
+                max_passes: 1,
+                ..ZenithPolicy::default()
+            },
         );
         let om = judge_zenith_pass(&mut s_max, &r_b, Some(true), "pass 1".into());
         assert_eq!(om.verdict, "HALT_MAX_PASSES");

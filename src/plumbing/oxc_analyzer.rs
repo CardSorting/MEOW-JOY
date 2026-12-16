@@ -121,7 +121,13 @@ fn analyze_js_ts_inner(
                 let spec_str = decl.source.value.as_str().to_string();
                 let line = offset_to_line(decl.span.start);
                 let is_type_stmt = decl.import_kind.is_type();
-                imports.push(ParsedImport { specifier: spec_str.clone(), line, is_type_only: is_type_stmt, is_reexport: false, is_mod_decl: false });
+                imports.push(ParsedImport {
+                    specifier: spec_str.clone(),
+                    line,
+                    is_type_only: is_type_stmt,
+                    is_reexport: false,
+                    is_mod_decl: false,
+                });
 
                 if let Some(specifiers) = &decl.specifiers {
                     if !specifiers.is_empty() {
@@ -181,7 +187,13 @@ fn analyze_js_ts_inner(
                 if let Some(source) = &decl.source {
                     reexport_stmt_count += 1;
                     let spec_str = source.value.as_str().to_string();
-                    imports.push(ParsedImport { specifier: spec_str.clone(), line, is_type_only: decl.export_kind.is_type(), is_reexport: true, is_mod_decl: false });
+                    imports.push(ParsedImport {
+                        specifier: spec_str.clone(),
+                        line,
+                        is_type_only: decl.export_kind.is_type(),
+                        is_reexport: true,
+                        is_mod_decl: false,
+                    });
                     for s in &decl.specifiers {
                         let local_name = s.local.name().as_str().to_string();
                         let exported_name = s.exported.name().as_str().to_string();
@@ -228,7 +240,13 @@ fn analyze_js_ts_inner(
                 reexport_stmt_count += 1;
                 let line = offset_to_line(decl.span.start);
                 let spec_str = decl.source.value.as_str().to_string();
-                imports.push(ParsedImport { specifier: spec_str.clone(), line, is_type_only: decl.export_kind.is_type(), is_reexport: true, is_mod_decl: false });
+                imports.push(ParsedImport {
+                    specifier: spec_str.clone(),
+                    line,
+                    is_type_only: decl.export_kind.is_type(),
+                    is_reexport: true,
+                    is_mod_decl: false,
+                });
                 let exported_name = decl
                     .exported
                     .as_ref()
@@ -254,10 +272,15 @@ fn analyze_js_ts_inner(
                 if let ExportDefaultDeclarationKind::ClassDeclaration(cls) = &decl.declaration {
                     class_count += 1;
                     inspect_class_for_barrel_and_clones(cls, content, &offset_to_line, &mut rot);
-                } else if let ExportDefaultDeclarationKind::FunctionDeclaration(func) = &decl.declaration {
+                } else if let ExportDefaultDeclarationKind::FunctionDeclaration(func) =
+                    &decl.declaration
+                {
                     if let Some(body) = &func.body {
                         record_clone_digest(
-                            func.id.as_ref().map(|i| i.name.as_str()).unwrap_or("default"),
+                            func.id
+                                .as_ref()
+                                .map(|i| i.name.as_str())
+                                .unwrap_or("default"),
                             offset_to_line(func.span.start),
                             body.span,
                             content,
@@ -296,23 +319,36 @@ fn analyze_js_ts_inner(
     }
 
     // Also scan for `require("...")` and dynamic `import("...")` + single-pass complexity & sediment
-    let arch = extract_oxc_arch_facts(relative_path, extension, content, &parsed.program, &offset_to_line);
-    extract_dynamic_imports_and_metrics(content, &mut imports, &mut rot, class_count, mutable_top_level, &mut CodeMetrics::default())
-        .map(|metrics| FileAnalysis {
-            relative_path: relative_path.to_string(),
-            extension: extension.to_string(),
-            content_hash,
-            byte_len: content.len(),
-            raw_header_tag,
-            declared_zone,
-            bypass,
-            imports,
-            exports,
-            metrics,
-            rot,
-            arch,
-            parser_engine: "oxc".to_string(),
-        })
+    let arch = extract_oxc_arch_facts(
+        relative_path,
+        extension,
+        content,
+        &parsed.program,
+        &offset_to_line,
+    );
+    extract_dynamic_imports_and_metrics(
+        content,
+        &mut imports,
+        &mut rot,
+        class_count,
+        mutable_top_level,
+        &mut CodeMetrics::default(),
+    )
+    .map(|metrics| FileAnalysis {
+        relative_path: relative_path.to_string(),
+        extension: extension.to_string(),
+        content_hash,
+        byte_len: content.len(),
+        raw_header_tag,
+        declared_zone,
+        bypass,
+        imports,
+        exports,
+        metrics,
+        rot,
+        arch,
+        parser_engine: "oxc".to_string(),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -389,7 +425,10 @@ fn inspect_declaration(
         }
 
         Declaration::VariableDeclaration(var_decl) => {
-            let is_mutable = matches!(var_decl.kind, VariableDeclarationKind::Let | VariableDeclarationKind::Var);
+            let is_mutable = matches!(
+                var_decl.kind,
+                VariableDeclarationKind::Let | VariableDeclarationKind::Var
+            );
             for declarator in &var_decl.declarations {
                 let line = offset_to_line(declarator.span.start);
                 if let BindingPatternKind::BindingIdentifier(id) = &declarator.id.kind {
@@ -409,7 +448,10 @@ fn inspect_declaration(
 
                     let is_fn_init = matches!(
                         declarator.init,
-                        Some(Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_))
+                        Some(
+                            Expression::ArrowFunctionExpression(_)
+                                | Expression::FunctionExpression(_)
+                        )
                     );
                     if !actually_exported && is_fn_init {
                         if let Some(sid) = id.symbol_id.get() {
@@ -550,7 +592,10 @@ fn inspect_class_for_barrel_and_clones(
 
                 // Detect 1-statement pure delegation `return this.delegate.foo(...)`
                 if stmt_count == 1 && !has_control_flow {
-                    let trimmed = body_str.trim().trim_matches(|c| c == '{' || c == '}').trim();
+                    let trimmed = body_str
+                        .trim()
+                        .trim_matches(|c| c == '{' || c == '}')
+                        .trim();
                     if (trimmed.starts_with("return this.") || trimmed.starts_with("this."))
                         && trimmed.contains('(')
                     {
@@ -561,7 +606,10 @@ fn inspect_class_for_barrel_and_clones(
         }
     }
 
-    if total_methods >= 3 && static_methods == total_methods && trivial_static_methods * 10 >= total_methods * 6 {
+    if total_methods >= 3
+        && static_methods == total_methods
+        && trivial_static_methods * 10 >= total_methods * 6
+    {
         rot.barrel_classes.push(BarrelClassFinding {
             class_name: class_name.to_string(),
             kind: "STATIC_BARREL_CLASS".to_string(),
@@ -588,30 +636,46 @@ fn has_leading_deprecated_comment(content: &str, start_offset: u32) -> bool {
     // Strip same-line modifiers (`export`, `default`, `async`, `declare`) before `start_offset`
     if let Some(nl) = prefix.rfind('\n') {
         let same_line = prefix[nl + 1..].trim();
-        let only_mods = same_line.split_whitespace().all(|w| matches!(w, "export" | "default" | "async" | "declare"));
+        let only_mods = same_line
+            .split_whitespace()
+            .all(|w| matches!(w, "export" | "default" | "async" | "declare"));
         if !same_line.is_empty() && !only_mods {
-            return same_line.contains("@deprecated") && (same_line.starts_with("/*") || same_line.starts_with("//"));
+            return same_line.contains("@deprecated")
+                && (same_line.starts_with("/*") || same_line.starts_with("//"));
         }
         prefix = &prefix[..nl];
     } else {
-        return prefix.contains("@deprecated") && (prefix.trim_start().starts_with("/*") || prefix.trim_start().starts_with("//"));
+        return prefix.contains("@deprecated")
+            && (prefix.trim_start().starts_with("/*") || prefix.trim_start().starts_with("//"));
     }
     let mut in_block = false;
     for raw in prefix.lines().rev() {
         let t = raw.trim();
-        if t.is_empty() { continue; }
+        if t.is_empty() {
+            continue;
+        }
         if in_block {
-            if t.contains("@deprecated") { return true; }
-            if t.contains("/*") { in_block = false; }
+            if t.contains("@deprecated") {
+                return true;
+            }
+            if t.contains("/*") {
+                in_block = false;
+            }
             continue;
         }
         if t.ends_with("*/") {
-            if t.contains("@deprecated") { return true; }
-            if !t.contains("/*") { in_block = true; }
+            if t.contains("@deprecated") {
+                return true;
+            }
+            if !t.contains("/*") {
+                in_block = true;
+            }
             continue;
         }
         if t.starts_with("//") || t.starts_with('*') || t.starts_with('@') {
-            if t.contains("@deprecated") { return true; }
+            if t.contains("@deprecated") {
+                return true;
+            }
             continue;
         }
         break;
@@ -619,7 +683,13 @@ fn has_leading_deprecated_comment(content: &str, start_offset: u32) -> bool {
     false
 }
 
-fn check_deprecation_and_legacy(content: &str, start_offset: u32, name: &str, line: usize, rot: &mut FileRotFacts) {
+fn check_deprecation_and_legacy(
+    content: &str,
+    start_offset: u32,
+    name: &str,
+    line: usize,
+    rot: &mut FileRotFacts,
+) {
     if has_leading_deprecated_comment(content, start_offset) {
         rot.legacy_sediment.push(LegacySedimentFinding {
             kind: "DEPRECATED_DECLARATION".to_string(),
@@ -629,7 +699,11 @@ fn check_deprecation_and_legacy(content: &str, start_offset: u32, name: &str, li
         });
     }
     let lower = name.to_ascii_lowercase();
-    if lower.starts_with("legacy") || lower.ends_with("compat") || lower.ends_with("shim") || lower.ends_with("v1") {
+    if lower.starts_with("legacy")
+        || lower.ends_with("compat")
+        || lower.ends_with("shim")
+        || lower.ends_with("v1")
+    {
         rot.legacy_sediment.push(LegacySedimentFinding {
             kind: "LEGACY_SHIM_NAME".to_string(),
             name: name.to_string(),
@@ -639,13 +713,7 @@ fn check_deprecation_and_legacy(content: &str, start_offset: u32, name: &str, li
     }
 }
 
-fn record_clone_digest(
-    name: &str,
-    line: usize,
-    span: Span,
-    content: &str,
-    rot: &mut FileRotFacts,
-) {
+fn record_clone_digest(name: &str, line: usize, span: Span, content: &str, rot: &mut FileRotFacts) {
     let body = slice_span(content, span);
     if let Some((token_count, hash)) = compute_normalized_clone_hash(body, 22) {
         rot.function_clones.push(FunctionCloneDigest {
@@ -697,7 +765,11 @@ fn extract_dynamic_imports_and_metrics(
         let line_no = idx + 1;
         line_count = line_no;
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('*') || trimmed.starts_with("/*") {
+        if trimmed.is_empty()
+            || trimmed.starts_with("//")
+            || trimmed.starts_with('*')
+            || trimmed.starts_with("/*")
+        {
             continue;
         }
         code_lines += 1;
@@ -706,7 +778,13 @@ fn extract_dynamic_imports_and_metrics(
             if let Some(pos) = trimmed.find("require(") {
                 let after = &trimmed[pos + 8..];
                 if let Some(spec) = extract_quoted_arg(after) {
-                    imports.push(ParsedImport { specifier: spec, line: line_no, is_type_only: false, is_reexport: false, is_mod_decl: false });
+                    imports.push(ParsedImport {
+                        specifier: spec,
+                        line: line_no,
+                        is_type_only: false,
+                        is_reexport: false,
+                        is_mod_decl: false,
+                    });
                 }
             }
         }
@@ -714,7 +792,13 @@ fn extract_dynamic_imports_and_metrics(
             if let Some(pos) = trimmed.find("import(") {
                 let after = &trimmed[pos + 7..];
                 if let Some(spec) = extract_quoted_arg(after) {
-                    imports.push(ParsedImport { specifier: spec, line: line_no, is_type_only: false, is_reexport: false, is_mod_decl: false });
+                    imports.push(ParsedImport {
+                        specifier: spec,
+                        line: line_no,
+                        is_type_only: false,
+                        is_reexport: false,
+                        is_mod_decl: false,
+                    });
                 }
             }
         }
@@ -751,8 +835,10 @@ fn extract_dynamic_imports_and_metrics(
         brace_depth = brace_depth.saturating_add(opens).saturating_sub(closes);
     }
 
-    rot.legacy_sediment.extend(detect_commented_out_code(content));
-    rot.legacy_sediment.extend(detect_unreachable_branches_and_tails(content));
+    rot.legacy_sediment
+        .extend(detect_commented_out_code(content));
+    rot.legacy_sediment
+        .extend(detect_unreachable_branches_and_tails(content));
 
     let denom = code_lines.max(1) as f64;
     let halstead_vol = (code_lines as f64 * 4.5).max(1.0) * (denom.ln() + 1.0);

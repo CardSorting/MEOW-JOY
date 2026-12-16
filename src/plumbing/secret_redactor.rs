@@ -1,5 +1,5 @@
 // [LAYER: PLUMBING]
-use crate::plumbing::shell_guard::{split_top_level_statements, ShellCommandGuard};
+use crate::plumbing::shell_guard::{ShellCommandGuard, split_top_level_statements};
 use regex::Regex;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -212,13 +212,19 @@ impl DeterministicSecretRedactor {
                 out = std::borrow::Cow::Owned(next);
             }
         }
-        if let std::borrow::Cow::Owned(next) = bearer_re.replace_all(&out, "${1}[REDACTED:bearer_token]") {
+        if let std::borrow::Cow::Owned(next) =
+            bearer_re.replace_all(&out, "${1}[REDACTED:bearer_token]")
+        {
             out = std::borrow::Cow::Owned(next);
         }
-        if let std::borrow::Cow::Owned(next) = url_auth_re.replace_all(&out, "${1}[REDACTED:url_auth]${3}") {
+        if let std::borrow::Cow::Owned(next) =
+            url_auth_re.replace_all(&out, "${1}[REDACTED:url_auth]${3}")
+        {
             out = std::borrow::Cow::Owned(next);
         }
-        if let std::borrow::Cow::Owned(next) = kv_re.replace_all(&out, "${1}[REDACTED:secret_value]${3}") {
+        if let std::borrow::Cow::Owned(next) =
+            kv_re.replace_all(&out, "${1}[REDACTED:secret_value]${3}")
+        {
             out = std::borrow::Cow::Owned(next);
         }
         out.into_owned()

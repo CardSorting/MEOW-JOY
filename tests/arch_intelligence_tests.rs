@@ -188,7 +188,9 @@ export function computeFeeB(val: number, pct: number): number {
     // Function-level traceability & kernel creep
     assert!(b1.findings.iter().any(|f| {
         matches!(f.category, ArchFindingCategory::ResponsibilityCreep)
-            && f.responsible_functions.iter().any(|rf| rf.contains("PricingEngine.run"))
+            && f.responsible_functions
+                .iter()
+                .any(|rf| rf.contains("PricingEngine.run"))
     }));
 
     // Dependency creep / boundary violation with concrete path
@@ -212,7 +214,11 @@ export function computeFeeB(val: number, pct: number): number {
     }));
 
     // Legitimate orchestrator vs dumping ground distinction
-    let orch = b1.classes.iter().find(|c| c.name == "OrderOrchestrator").unwrap();
+    let orch = b1
+        .classes
+        .iter()
+        .find(|c| c.name == "OrderOrchestrator")
+        .unwrap();
     assert!(orch.is_legitimate_orchestrator);
     assert!(!orch.is_dumping_ground);
 
@@ -319,11 +325,13 @@ fn cli_arch_commands_work_on_meow_joy_self_governance() {
         .find(|c| c["name"] == "SpiderEngine")
         .unwrap();
     assert!(spider_cls["cohesionScore"].as_f64().unwrap() >= 0.70);
-    assert!(!spider_cls["responsibilities"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|r| r == "persistence"));
+    assert!(
+        !spider_cls["responsibilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "persistence")
+    );
     let disk_cache_cls = v["classes"]
         .as_array()
         .unwrap()
@@ -372,7 +380,13 @@ fn cli_arch_commands_work_on_meow_joy_self_governance() {
         .unwrap();
     assert_eq!(rem_out.status.code(), Some(0));
     let props: Value = serde_json::from_slice(&rem_out.stdout).unwrap();
-    assert!(props.as_array().unwrap().iter().all(|p| p["authorized"] == Value::Bool(false)));
+    assert!(
+        props
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["authorized"] == Value::Bool(false))
+    );
 
     let hist_out = bin()
         .args(["--state-dir", state_s, "arch", "history", repo, "--json"])
@@ -487,11 +501,19 @@ pub struct MemCache {
     assert!(lexer_fns.iter().all(|f| f.io_ops.is_empty()));
 
     // Plumbing must NOT exceed boundary
-    let plumbing = base.subsystems.iter().find(|s| s.name == "src/plumbing").unwrap();
+    let plumbing = base
+        .subsystems
+        .iter()
+        .find(|s| s.name == "src/plumbing")
+        .unwrap();
     assert!(!plumbing.exceeds_intended_boundary);
 
     // Scalar/DTO fields in contracts.rs must NOT produce StateRecords
-    assert!(base.states.iter().all(|s| s.file != "src/domain/contracts.rs"));
+    assert!(
+        base.states
+            .iter()
+            .all(|s| s.file != "src/domain/contracts.rs")
+    );
 
     // Cohesive FsStore must NOT be flagged as dumping ground
     let fs_store = base.classes.iter().find(|c| c.name == "FsStore").unwrap();
@@ -500,7 +522,8 @@ pub struct MemCache {
     // Duplicate cache detection across fs_store.rs and mem_cache.rs
     assert!(base.findings.iter().any(|f| {
         matches!(f.category, ArchFindingCategory::StateCacheBloat)
-            && f.responsibility_explanation.contains("Duplicate cache surfaces")
+            && f.responsibility_explanation
+                .contains("Duplicate cache surfaces")
     }));
 
     // Module-path `arch explain` & populated `interface_consumers` for IStore trait
@@ -513,11 +536,13 @@ pub struct MemCache {
     )
     .unwrap();
     assert_eq!(explained.entity_kind, "module");
-    assert!(explained
-        .what_happens_if_changed
-        .interface_consumers
-        .iter()
-        .any(|c| c.contains("FsStore")));
+    assert!(
+        explained
+            .what_happens_if_changed
+            .interface_consumers
+            .iter()
+            .any(|c| c.contains("FsStore"))
+    );
 }
 
 #[test]
@@ -603,19 +628,23 @@ export function writeDb(v: number): number {
         .iter()
         .find(|f| f.file == "src/domain/math.ts" && f.name == "compute")
         .unwrap();
-    assert!(math_compute
-        .direct_callers
-        .iter()
-        .any(|c| c.contains("src/core/engine.ts:runEngine")));
+    assert!(
+        math_compute
+            .direct_callers
+            .iter()
+            .any(|c| c.contains("src/core/engine.ts:runEngine"))
+    );
     let core_run = base
         .functions
         .iter()
         .find(|f| f.file == "src/core/engine.ts" && f.name == "runEngine")
         .unwrap();
-    assert!(core_run
-        .direct_callers
-        .iter()
-        .all(|c| !c.contains("src/domain/")));
+    assert!(
+        core_run
+            .direct_callers
+            .iter()
+            .all(|c| !c.contains("src/domain/"))
+    );
 
     // Transitive 2-hop dependency creep: entry.ts -> mid.ts -> db.ts
     assert!(base.findings.iter().any(|f| {
@@ -692,7 +721,8 @@ export function dFn(x: number): number {
     // 1. Subsystem cycle detected even with 0 file-level cycles
     assert!(base.findings.iter().any(|f| {
         matches!(f.category, ArchFindingCategory::BoundaryViolation)
-            && f.responsibility_explanation.contains("Circular subsystem dependency cycle")
+            && f.responsibility_explanation
+                .contains("Circular subsystem dependency cycle")
             && f.dependency_path.contains(&"src/alpha".to_string())
             && f.dependency_path.contains(&"src/beta".to_string())
     }));
@@ -720,7 +750,13 @@ export function dFn(x: number): number {
         Some(cache.path().to_path_buf()),
     )
     .unwrap();
-    assert!(after_approve.iter().find(|p| p.proposal_id == prop_id).unwrap().authorized);
+    assert!(
+        after_approve
+            .iter()
+            .find(|p| p.proposal_id == prop_id)
+            .unwrap()
+            .authorized
+    );
 
     // Mutate workspace -> merkle_root changes -> stale approval is automatically revoked!
     write_rel(
@@ -737,7 +773,13 @@ export function bFn(x: number): number { return x + 99; }
         Some(cache.path().to_path_buf()),
     )
     .unwrap();
-    assert!(!after_edit.iter().find(|p| p.proposal_id == prop_id).unwrap().authorized);
+    assert!(
+        !after_edit
+            .iter()
+            .find(|p| p.proposal_id == prop_id)
+            .unwrap()
+            .authorized
+    );
 
     // 3. decisions.json must NEVER leak into arch_list_baselines or break arch_diff
     let _saved = meow_joy::arch_baseline(
@@ -819,14 +861,18 @@ class AuthService:
     assert_eq!(go_fn.param_count, 2);
     assert_eq!(go_fn.owner_class.as_deref(), Some("UserStore"));
 
-    assert!(base
-        .states
-        .iter()
-        .any(|s| s.file == "src/infrastructure/store.go" && s.name == "cache" && s.kind == "cache" && s.is_unbounded));
-    assert!(base
-        .states
-        .iter()
-        .any(|s| s.file == "src/core/auth.py" && s.name == "SESSION_CACHE" && s.kind == "cache" && s.is_unbounded));
+    assert!(
+        base.states
+            .iter()
+            .any(|s| s.file == "src/infrastructure/store.go"
+                && s.name == "cache"
+                && s.kind == "cache"
+                && s.is_unbounded)
+    );
+    assert!(base.states.iter().any(|s| s.file == "src/core/auth.py"
+        && s.name == "SESSION_CACHE"
+        && s.kind == "cache"
+        && s.is_unbounded));
 }
 
 #[test]
@@ -878,14 +924,175 @@ pub fn fact(n: usize) -> usize {
     )
     .unwrap();
     assert_eq!(explained.evidence_level, EvidenceLevel::Inferred);
-    assert!(explained
-        .cannot_establish
-        .iter()
-        .any(|u| u.contains("Ambiguous query")));
+    assert!(
+        explained
+            .cannot_establish
+            .iter()
+            .any(|u| u.contains("Ambiguous query"))
+    );
 
     // Version-mismatch guard on compare_baselines
     let after = base.clone();
     base.analysis_version = "arch-v0.0.0-old".to_string();
     let diff = meow_joy::domain::arch_remediation::compare_baselines(&base, &after);
     assert!(diff.analysis_version_mismatch);
+}
+
+#[test]
+fn symbol_scoped_state_ignores_frozen_and_catches_unmasked_leaks() {
+    let tmp = TempDir::new().unwrap();
+    let state = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let root = tmp.path();
+    let root_s = root.to_str().unwrap();
+
+    // 1. JS/TS: frozen + read-only lookup maps must NOT be flagged;
+    //    one bounded map calling `.delete()` must NOT mask an unrelated leaky map in the same file.
+    write_rel(
+        root,
+        "src/core/caches.ts",
+        r#"// [LAYER: CORE]
+export const ALLOWED = Object.freeze(new Set(["a", "b"]));
+export const LOOKUP = new Map([["a", 1]]);
+
+const boundedMap = new Map<string, number>();
+export function putBounded(k: string, v: number): void {
+  boundedMap.set(k, v);
+  if (boundedMap.size > 10) {
+    boundedMap.delete(k);
+  }
+}
+
+const leakyMap = new Map<string, number>();
+export function putLeaky(k: string, v: number): void {
+  leakyMap.set(k, v);
+}
+"#,
+    );
+
+    // 2. Rust: immutable OnceLock lookup table and bounded VecDeque ring with pop_front() must NOT be flagged.
+    write_rel(
+        root,
+        "src/plumbing/rings.rs",
+        r#"// [LAYER: PLUMBING]
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, OnceLock};
+
+static STATIC_TABLE: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
+static RING: Mutex<VecDeque<u64>> = Mutex::new(VecDeque::new());
+
+pub fn push_ring(v: u64) {
+    let mut g = RING.lock().unwrap();
+    if g.len() >= 16 {
+        g.pop_front();
+    }
+    g.push_back(v);
+}
+"#,
+    );
+
+    let base = meow_joy::arch_baseline(
+        root_s,
+        false,
+        false,
+        None,
+        Some(state.path().to_path_buf()),
+        Some(cache.path().to_path_buf()),
+    )
+    .unwrap();
+
+    assert_eq!(
+        base.economics.state_unbounded_caches, 1,
+        "expected only `leakyMap` to be flagged as unbounded; got states: {:?}",
+        base.states
+    );
+    let leaky = base
+        .states
+        .iter()
+        .find(|s| s.name == "leakyMap")
+        .expect("leakyMap must be tracked");
+    assert!(leaky.is_unbounded);
+
+    for safe_name in ["ALLOWED", "LOOKUP", "boundedMap", "STATIC_TABLE", "RING"] {
+        if let Some(st) = base.states.iter().find(|s| s.name == safe_name) {
+            assert!(
+                !st.is_unbounded,
+                "expected `{safe_name}` to NOT be flagged as unbounded: {st:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn private_helper_extraction_does_not_regress_qa_coverage() {
+    let tmp = TempDir::new().unwrap();
+    let state = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let root = tmp.path();
+    let root_s = root.to_str().unwrap();
+
+    write_rel(
+        root,
+        "src/domain/pricing.ts",
+        r#"// [LAYER: DOMAIN]
+export function calculatePrice(qty: number, unit: number): number {
+  const safeQty = qty < 0 ? 0 : qty;
+  const safeUnit = unit < 0 ? 0 : unit;
+  return safeQty * safeUnit;
+}
+"#,
+    );
+    write_rel(
+        root,
+        "tests/pricing.test.ts",
+        r#"import { test, expect } from "vitest";
+import { calculatePrice } from "../src/domain/pricing";
+
+test("calculatePrice multiplies qty and unit", () => {
+  expect(calculatePrice(3, 10)).toBe(30);
+});
+"#,
+    );
+
+    let before = meow_joy::arch_baseline(
+        root_s,
+        false,
+        true,
+        Some("before-extract"),
+        Some(state.path().to_path_buf()),
+        Some(cache.path().to_path_buf()),
+    )
+    .unwrap();
+
+    // Decompose into private helpers without adding direct tests for private helpers
+    write_rel(
+        root,
+        "src/domain/pricing.ts",
+        r#"// [LAYER: DOMAIN]
+function normalizeQty(qty: number): number {
+  return qty < 0 ? 0 : qty;
+}
+function normalizeUnit(unit: number): number {
+  return unit < 0 ? 0 : unit;
+}
+export function calculatePrice(qty: number, unit: number): number {
+  return normalizeQty(qty) * normalizeUnit(unit);
+}
+"#,
+    );
+
+    let diff = meow_joy::arch_verify(
+        root_s,
+        Some("before-extract"),
+        false,
+        Some(state.path().to_path_buf()),
+        Some(cache.path().to_path_buf()),
+    )
+    .unwrap();
+    assert!(
+        !diff.regression_detected,
+        "extracting private helpers must not trip false QA coverage regression: {:?}",
+        diff.regressions
+    );
+    let _ = before;
 }

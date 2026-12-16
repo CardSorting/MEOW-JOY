@@ -60,17 +60,21 @@ impl<'a, S: ITrustScanner, T: ITrustStore> TrustEngine<'a, S, T> {
         );
         if save_ledger {
             let mut merged_report = report.clone();
-            self.store.update_ledger(&snapshot.root_dir, &mut |latest| {
-                if let Some(ref l) = latest {
-                    let li = verify_ledger_integrity(l);
-                    if !li.verified {
-                        return Err(format!("Refusing to overwrite tampered ledger: {}", li.detail));
+            self.store
+                .update_ledger(&snapshot.root_dir, &mut |latest| {
+                    if let Some(ref l) = latest {
+                        let li = verify_ledger_integrity(l);
+                        if !li.verified {
+                            return Err(format!(
+                                "Refusing to overwrite tampered ledger: {}",
+                                li.detail
+                            ));
+                        }
                     }
-                }
-                let updated = merge_into_ledger(latest, &merged_report, &snapshot);
-                merged_report.ledger_integrity = Some(verify_ledger_integrity(&updated));
-                Ok(updated)
-            })?;
+                    let updated = merge_into_ledger(latest, &merged_report, &snapshot);
+                    merged_report.ledger_integrity = Some(verify_ledger_integrity(&updated));
+                    Ok(updated)
+                })?;
             return Ok(merged_report);
         }
         Ok(report)

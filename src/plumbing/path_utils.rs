@@ -36,7 +36,10 @@ pub fn count_parent_traversals(specifier: &str) -> usize {
 }
 
 pub fn is_relative_specifier(specifier: &str) -> bool {
-    specifier.starts_with("./") || specifier.starts_with("../") || specifier == "." || specifier == ".."
+    specifier.starts_with("./")
+        || specifier.starts_with("../")
+        || specifier == "."
+        || specifier == ".."
 }
 
 pub fn resolve_relative_specifier(from_file: &str, specifier: &str) -> Option<String> {
@@ -334,11 +337,19 @@ mod tests {
         files.insert("src/plumbing/math.ts".to_string());
 
         assert_eq!(
-            resolve_workspace_import_target("src/core/engine.rs", "crate::domain::models::Zone", &files),
+            resolve_workspace_import_target(
+                "src/core/engine.rs",
+                "crate::domain::models::Zone",
+                &files
+            ),
             Some("src/domain/models.rs".to_string())
         );
         assert_eq!(
-            resolve_workspace_import_target("src/core/engine.rs", "crate::domain::interfaces", &files),
+            resolve_workspace_import_target(
+                "src/core/engine.rs",
+                "crate::domain::interfaces",
+                &files
+            ),
             Some("src/domain/interfaces/mod.rs".to_string())
         );
         assert_eq!(

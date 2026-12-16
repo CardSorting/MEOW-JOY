@@ -36,10 +36,17 @@ impl FsSweepStore {
 
     fn snapshot_path(&self, snapshot_id: &str) -> Result<PathBuf, String> {
         let safe = sanitize_id(snapshot_id)?;
-        Ok(self.state_root.join("snapshots").join(format!("{safe}.json")))
+        Ok(self
+            .state_root
+            .join("snapshots")
+            .join(format!("{safe}.json")))
     }
 
-    fn atomic_write_json<T: serde::Serialize>(&self, target: &Path, value: &T) -> Result<(), String> {
+    fn atomic_write_json<T: serde::Serialize>(
+        &self,
+        target: &Path,
+        value: &T,
+    ) -> Result<(), String> {
         locked_write_json(target, &self.state_root.join("sweep.lock"), value)
     }
 }
@@ -47,13 +54,15 @@ impl FsSweepStore {
 impl ISweepStore for FsSweepStore {
     fn load_knowledge(&self, root_dir: &str) -> Result<SweepKnowledgeBase, String> {
         let path = self.knowledge_path(root_dir);
-        Ok(locked_read_json(&path, &self.state_root.join("sweep.lock"))?.unwrap_or(
-            SweepKnowledgeBase {
-                root_dir: root_dir.to_string(),
-                decisions: Vec::new(),
-                snapshots: Vec::new(),
-            },
-        ))
+        Ok(
+            locked_read_json(&path, &self.state_root.join("sweep.lock"))?.unwrap_or(
+                SweepKnowledgeBase {
+                    root_dir: root_dir.to_string(),
+                    decisions: Vec::new(),
+                    snapshots: Vec::new(),
+                },
+            ),
+        )
     }
 
     fn save_knowledge(&self, root_dir: &str, kb: &SweepKnowledgeBase) -> Result<(), String> {
@@ -155,10 +164,9 @@ pub fn run_workspace_verification(root_dir: &str) -> (bool, String) {
         cmd.env_remove(sensitive_key);
     }
     match cmd.output() {
-        Ok(out) if out.status.success() => (
-            true,
-            format!("`{} {}` exited 0", program, args.join(" ")),
-        ),
+        Ok(out) if out.status.success() => {
+            (true, format!("`{} {}` exited 0", program, args.join(" ")))
+        }
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr);
             let raw_tail: String = stderr
@@ -173,7 +181,12 @@ pub fn run_workspace_verification(root_dir: &str) -> (bool, String) {
             let tail = DeterministicSecretRedactor::redact(&raw_tail);
             (
                 false,
-                format!("`{} {}` failed (exit {:?}): {tail}", program, args.join(" "), out.status.code()),
+                format!(
+                    "`{} {}` failed (exit {:?}): {tail}",
+                    program,
+                    args.join(" "),
+                    out.status.code()
+                ),
             )
         }
         Err(e) => (

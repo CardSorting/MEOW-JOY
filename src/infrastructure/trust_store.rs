@@ -18,12 +18,12 @@ use crate::plumbing::path_utils::{matches_glob_pattern, normalize_slashes};
 use crate::plumbing::rot_healer::blake3_hex;
 use crate::plumbing::secret_redactor::{CredentialDenyScope, DeterministicSecretRedactor};
 use crate::plumbing::security_scanner::{
-    classify_asset_kind, detect_ecosystem, extract_surface_signals, scan_file_security,
-    scan_sensitive_path_signal, DiscoveredAssetKind, FileSurfaceSignals, RawSecuritySignal,
+    DiscoveredAssetKind, FileSurfaceSignals, RawSecuritySignal, classify_asset_kind,
+    detect_ecosystem, extract_surface_signals, scan_file_security, scan_sensitive_path_signal,
 };
 use crate::plumbing::trust_manifests::{
-    extract_inline_suppressions, parse_codeowners, resolve_codeowner,
-    scan_manifest_and_ci_security, CodeOwnerRule, InlineSuppression,
+    CodeOwnerRule, InlineSuppression, extract_inline_suppressions, parse_codeowners,
+    resolve_codeowner, scan_manifest_and_ci_security,
 };
 use ignore::WalkBuilder;
 use rayon::prelude::*;
@@ -36,9 +36,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_TRUST_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 const EXCLUDED_DIRS: &[&str] = &[
-    ".git", "target", "node_modules", "dist", "build", ".next", ".nuxt",
-    ".venv", "venv", "__pycache__", ".meow-cache", ".meow-state",
-    ".meow-joy-archive", "vendor",
+    ".git",
+    "target",
+    "node_modules",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".meow-cache",
+    ".meow-state",
+    ".meow-joy-archive",
+    "vendor",
 ];
 
 #[derive(Debug, Default, Clone)]
@@ -94,7 +105,10 @@ fn load_gitignore_patterns(canon_root: &Path) -> Vec<String> {
 fn matches_gitignore(rel: &str, patterns: &[String]) -> bool {
     let file_name = rel.rsplit('/').next().unwrap_or(rel);
     patterns.iter().any(|p| {
-        rel == p || file_name == p || matches_glob_pattern(rel, p) || matches_glob_pattern(file_name, p)
+        rel == p
+            || file_name == p
+            || matches_glob_pattern(rel, p)
+            || matches_glob_pattern(file_name, p)
     })
 }
 
@@ -117,7 +131,8 @@ fn check_symlink_escape(canon_root: &Path, path: &Path, rel: &str) -> Option<Raw
         ),
         redacted_snippet: format!("[SYMLINK_ESCAPE: {rel} -> <outside_workspace>]"),
         detection_limitation: "Symlink target contents were intentionally not read.".to_string(),
-        remediation_hint: "Remove external symlinks or replace them with explicit in-workspace files.".to_string(),
+        remediation_hint:
+            "Remove external symlinks or replace them with explicit in-workspace files.".to_string(),
     })
 }
 
@@ -147,7 +162,9 @@ fn collect_walk_candidates(canon_root: &Path) -> WalkSummary {
             continue;
         };
         let path = entry.path();
-        let Ok(rel_os) = path.strip_prefix(canon_root) else { continue };
+        let Ok(rel_os) = path.strip_prefix(canon_root) else {
+            continue;
+        };
         let rel = normalize_slashes(&rel_os.to_string_lossy());
         if rel.is_empty() {
             continue;
@@ -174,7 +191,9 @@ fn collect_walk_candidates(canon_root: &Path) -> WalkSummary {
             summary.skipped_oversized += 1;
             continue;
         }
-        summary.candidates.push((path.to_path_buf(), rel, meta.len()));
+        summary
+            .candidates
+            .push((path.to_path_buf(), rel, meta.len()));
     }
     summary
 }

@@ -292,18 +292,18 @@ pub fn matches_gitignore_dir_with_negations(
 ) -> bool {
     let clean_rel = rel_path.trim_matches('/');
     if negated_names.iter().any(|n| n == name)
-        || negated_prefixes.iter().any(|p| {
-            clean_rel == p.as_str() || clean_rel.starts_with(&format!("{p}/"))
-        })
+        || negated_prefixes
+            .iter()
+            .any(|p| clean_rel == p.as_str() || clean_rel.starts_with(&format!("{p}/")))
     {
         return false;
     }
     if dir_names.iter().any(|d| d == name) {
         return true;
     }
-    rel_prefixes.iter().any(|p| {
-        clean_rel == p.as_str() || clean_rel.starts_with(&format!("{p}/"))
-    })
+    rel_prefixes
+        .iter()
+        .any(|p| clean_rel == p.as_str() || clean_rel.starts_with(&format!("{p}/")))
 }
 
 /// Returns `true` if a directory `(name, rel_path)` matches parsed `.gitignore` directory rules.

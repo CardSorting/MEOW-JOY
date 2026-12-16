@@ -31,3 +31,12 @@ Evaluate and document operational readiness proportionate to system criticality:
 - **Data consistency & dependencies**: Are schema migrations, secrets, KMS keys, and external dependencies available during cold recovery?
 - **RTO / RPO alignment**: Are measured recovery time and recovery point objectives aligned with system criticality?
 - If restoration has NOT been tested in the current assessment scope, classify recovery assurance explicitly as `Unknown` / `Unverified` in the Coverage Statement and Residual Risk Register.
+
+## 4. Runtime Contention, Deadlock & Saturation Resilience (`SEC-701..SEC-705`)
+
+Availability and integrity fail together under isolate saturation or actor deadlocks. Audit for:
+- **`SEC-701` Unbounded RPC Fetch:** Durable Object / Worker `stub.fetch()` or `container.fetch()` without `AbortSignal.timeout`, `AbortController`, or `Promise.race` deadline.
+- **`SEC-702` Unsharded Global DO Hot-Keys:** `idFromName("global-...")` routing high-QPS traffic through a single serialized SQLite queue instead of FNV-1a sharded buckets.
+- **`SEC-703` Uncoalesced Alarm Storage Reads:** Per-request `storage.getAlarm()` calls without an in-memory `alarmArmed` / `nextAlarmAt` cache.
+- **`SEC-704` Raw-Pointer ABA Registries:** Rust `HashMap<usize, ...>` keyed by `Arc::as_ptr(...) as usize` without a `Weak<T>` ownership witness to prevent ABA reuse and leaked entries.
+- **`SEC-705` Unbounded Coalescing / Condvar Waits:** Rust `Condvar::wait()` without `wait_timeout`, or JS/TS `inFlight` single-flight maps without caller-side deadline racing and `MAX_INFLIGHT` saturation caps.

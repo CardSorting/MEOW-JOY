@@ -32,15 +32,19 @@ impl<'a, S: IWorkspaceScanner> RefactorHealer<'a, S> {
             if is_example_or_doc_path(&entry.relative_path) {
                 continue;
             }
-            let target_zone = infer_zone_from_path(&entry.relative_path, &config)
-                .unwrap_or_else(|| {
+            let target_zone =
+                infer_zone_from_path(&entry.relative_path, &config).unwrap_or_else(|| {
                     let a = analyze_polyglot_file(
                         &entry.relative_path,
                         &entry.extension,
                         &entry.content,
                         Some(entry.content_hash.clone()),
                     );
-                    suggest_zone_from_metrics(a.metrics.io_entropy, a.metrics.logic_density, &entry.extension)
+                    suggest_zone_from_metrics(
+                        a.metrics.io_entropy,
+                        a.metrics.logic_density,
+                        &entry.extension,
+                    )
                 });
 
             let (updated, changed) =
@@ -96,7 +100,8 @@ impl<'a, S: IWorkspaceScanner> RefactorHealer<'a, S> {
                 heal_unused_imports_in_source(&entry.content, &analysis.rot.unused_imports);
             if pruned > 0 {
                 // Safety gate: never emit a healed JS/TS file that fails oxc parsing
-                let verified = analyze_js_ts_file(&entry.relative_path, &entry.extension, &updated, None);
+                let verified =
+                    analyze_js_ts_file(&entry.relative_path, &entry.extension, &updated, None);
                 if verified.parser_engine != "oxc" {
                     continue;
                 }

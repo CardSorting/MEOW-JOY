@@ -77,25 +77,47 @@ pub fn classify_asset_kind(rel_path: &str) -> DiscoveredAssetKind {
     if lower.starts_with(".agents/")
         || matches!(
             file_name,
-            "agents.md" | "claude.md" | "gemini.md" | "soul.md"
-                | ".cursorrules" | ".windsurfrules" | ".clinerules"
-                | "mcp.json" | ".mcp.json" | "skill.md"
+            "agents.md"
+                | "claude.md"
+                | "gemini.md"
+                | "soul.md"
+                | ".cursorrules"
+                | ".windsurfrules"
+                | ".clinerules"
+                | "mcp.json"
+                | ".mcp.json"
+                | "skill.md"
         )
     {
         return DiscoveredAssetKind::AgentConfig;
     }
     if matches!(
         file_name,
-        "cargo.lock" | "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock"
-            | "bun.lock" | "bun.lockb" | "poetry.lock" | "uv.lock"
-            | "pipfile.lock" | "go.sum" | "gemfile.lock"
+        "cargo.lock"
+            | "package-lock.json"
+            | "pnpm-lock.yaml"
+            | "yarn.lock"
+            | "bun.lock"
+            | "bun.lockb"
+            | "poetry.lock"
+            | "uv.lock"
+            | "pipfile.lock"
+            | "go.sum"
+            | "gemfile.lock"
     ) {
         return DiscoveredAssetKind::Lockfile;
     }
     if matches!(
         file_name,
-        "cargo.toml" | "package.json" | "pyproject.toml" | "requirements.txt"
-            | "go.mod" | "pom.xml" | "build.gradle" | "build.gradle.kts" | "gemfile"
+        "cargo.toml"
+            | "package.json"
+            | "pyproject.toml"
+            | "requirements.txt"
+            | "go.mod"
+            | "pom.xml"
+            | "build.gradle"
+            | "build.gradle.kts"
+            | "gemfile"
     ) {
         return DiscoveredAssetKind::Manifest;
     }
@@ -110,13 +132,21 @@ pub fn classify_asset_kind(rel_path: &str) -> DiscoveredAssetKind {
     {
         return DiscoveredAssetKind::ContainerOrIac;
     }
-    if lower.contains("backup") || lower.contains("restore") || lower.contains("runbook") || lower.contains("incident") {
+    if lower.contains("backup")
+        || lower.contains("restore")
+        || lower.contains("runbook")
+        || lower.contains("incident")
+    {
         return DiscoveredAssetKind::RecoveryOrRunbook;
     }
     if is_test_path(&lower) {
         return DiscoveredAssetKind::TestSuite;
     }
-    if lower.ends_with(".sh") || lower.ends_with(".bash") || lower.ends_with(".zsh") || lower.ends_with(".ps1") {
+    if lower.ends_with(".sh")
+        || lower.ends_with(".bash")
+        || lower.ends_with(".zsh")
+        || lower.ends_with(".ps1")
+    {
         return DiscoveredAssetKind::Script;
     }
     if is_markdown_doc(&lower) {
@@ -168,7 +198,9 @@ fn is_source_extension(lower: &str) -> bool {
 }
 
 fn is_dynamic_script_lang(lower: &str) -> bool {
-    const EXTS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".py", ".rb", ".php"];
+    const EXTS: &[&str] = &[
+        ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".py", ".rb", ".php",
+    ];
     EXTS.iter().any(|e| lower.ends_with(e))
 }
 
@@ -185,7 +217,11 @@ pub fn detect_ecosystem(rel_path: &str) -> Option<&'static str> {
         "go.mod" | "go.sum" => Some("go"),
         "dockerfile" => Some("container"),
         _ if lower.ends_with(".rs") => Some("rust"),
-        _ if lower.ends_with(".ts") || lower.ends_with(".tsx") || lower.ends_with(".js") || lower.ends_with(".jsx") => {
+        _ if lower.ends_with(".ts")
+            || lower.ends_with(".tsx")
+            || lower.ends_with(".js")
+            || lower.ends_with(".jsx") =>
+        {
             Some("node-js-ts")
         }
         _ if lower.ends_with(".py") => Some("python"),
@@ -202,34 +238,66 @@ pub fn extract_surface_signals(rel_path: &str, content: &str) -> FileSurfaceSign
     FileSurfaceSignals {
         kind: Some(kind),
         ecosystem: detect_ecosystem(rel_path).map(String::from),
-        has_network_surface: ["http::", "reqwest", "axum", "actix", "express(", "fastapi", "flask", "net/http", "fetch(", "cors"]
-            .iter()
-            .any(|k| lower.contains(k)),
-        has_auth_surface: ["oauth", "jsonwebtoken", "bearer ", "authorization", "rbac", "session_id", "authenticate"]
-            .iter()
-            .any(|k| lower.contains(k)),
-        has_db_surface: ["select ", "sqlx", "prisma", "postgres", "sqlite", "mongodb", "redis"]
-            .iter()
-            .any(|k| lower.contains(k)),
-        has_exec_surface: ["command::new", "child_process", "subprocess", "os/exec", "os.system", "eval("]
-            .iter()
-            .any(|k| lower.contains(k)),
-        has_crypto_surface: ["blake3", "sha256", "hmac", "aes", "rsa", "ed25519", "tls", "crypto"]
-            .iter()
-            .any(|k| lower.contains(k)),
+        has_network_surface: [
+            "http::", "reqwest", "axum", "actix", "express(", "fastapi", "flask", "net/http",
+            "fetch(", "cors",
+        ]
+        .iter()
+        .any(|k| lower.contains(k)),
+        has_auth_surface: [
+            "oauth",
+            "jsonwebtoken",
+            "bearer ",
+            "authorization",
+            "rbac",
+            "session_id",
+            "authenticate",
+        ]
+        .iter()
+        .any(|k| lower.contains(k)),
+        has_db_surface: [
+            "select ", "sqlx", "prisma", "postgres", "sqlite", "mongodb", "redis",
+        ]
+        .iter()
+        .any(|k| lower.contains(k)),
+        has_exec_surface: [
+            "command::new",
+            "child_process",
+            "subprocess",
+            "os/exec",
+            "os.system",
+            "eval(",
+        ]
+        .iter()
+        .any(|k| lower.contains(k)),
+        has_crypto_surface: [
+            "blake3", "sha256", "hmac", "aes", "rsa", "ed25519", "tls", "crypto",
+        ]
+        .iter()
+        .any(|k| lower.contains(k)),
         has_agent_surface: kind == DiscoveredAssetKind::AgentConfig
-            || ["mcp_server", "tool_call", "system_prompt", "prompt_injection"]
-                .iter()
-                .any(|k| lower.contains(k)),
+            || [
+                "mcp_server",
+                "tool_call",
+                "system_prompt",
+                "prompt_injection",
+            ]
+            .iter()
+            .any(|k| lower.contains(k)),
         has_forbid_unsafe: content.contains("#![forbid(unsafe_code)]"),
         has_recovery_docs: kind == DiscoveredAssetKind::RecoveryOrRunbook
-            || ["rollback", "disaster recovery", "rpo", "rto"].iter().any(|k| lower.contains(k)),
+            || ["rollback", "disaster recovery", "rpo", "rto"]
+                .iter()
+                .any(|k| lower.contains(k)),
     }
 }
 
 /// Checks if a file path itself represents a sensitive credential store that must not live in a repo.
 /// Distinguishes git-ignored local workspace files (`medium`) from tracked/unignored files (`critical`).
-pub fn scan_sensitive_path_signal(rel_path: &str, is_git_ignored: bool) -> Option<RawSecuritySignal> {
+pub fn scan_sensitive_path_signal(
+    rel_path: &str,
+    is_git_ignored: bool,
+) -> Option<RawSecuritySignal> {
     let lower = rel_path.to_ascii_lowercase();
     if is_test_path(&lower) {
         return None;
@@ -501,6 +569,14 @@ pub fn scan_file_security(
     scan_agentic_threats(rel_path, content, kind, is_test, &mut signals);
     scan_dockerfile_root_user(rel_path, &lower_path, content, kind, &mut signals);
     scan_pattern_rules(rel_path, &lower_path, content, kind, is_test, &mut signals);
+    crate::plumbing::contention_scanner::scan_contention_and_saturation_signals(
+        rel_path,
+        &lower_path,
+        content,
+        kind,
+        is_test,
+        &mut signals,
+    );
     signals
 }
 
@@ -577,12 +653,18 @@ fn scan_agentic_threats(
     if is_test
         || !matches!(
             kind,
-            DiscoveredAssetKind::AgentConfig | DiscoveredAssetKind::Documentation | DiscoveredAssetKind::SourceCode
+            DiscoveredAssetKind::AgentConfig
+                | DiscoveredAssetKind::Documentation
+                | DiscoveredAssetKind::SourceCode
         )
     {
         return;
     }
-    let scope = if kind == DiscoveredAssetKind::AgentConfig { "strict" } else { "context" };
+    let scope = if kind == DiscoveredAssetKind::AgentConfig {
+        "strict"
+    } else {
+        "context"
+    };
     for threat in SafetyPolicy::scan_for_threats(content, scope) {
         if kind == DiscoveredAssetKind::Documentation && !threat.contains("invisible unicode") {
             continue;
@@ -621,7 +703,9 @@ fn scan_dockerfile_root_user(
     if !is_dockerfile {
         return;
     }
-    let has_from = content.lines().any(|l| l.trim_start().to_ascii_uppercase().starts_with("FROM "));
+    let has_from = content
+        .lines()
+        .any(|l| l.trim_start().to_ascii_uppercase().starts_with("FROM "));
     let has_non_root_user = content.lines().any(|l| {
         let t = l.trim();
         t.strip_prefix("USER ")
@@ -655,12 +739,23 @@ fn rule_applies(scope: &str, kind: DiscoveredAssetKind, lower_path: &str) -> boo
         return false;
     }
     match scope {
-        "dynamic_code" => matches!(kind, DiscoveredAssetKind::SourceCode | DiscoveredAssetKind::Script) && is_dynamic_script_lang(lower_path),
+        "dynamic_code" => {
+            matches!(
+                kind,
+                DiscoveredAssetKind::SourceCode | DiscoveredAssetKind::Script
+            ) && is_dynamic_script_lang(lower_path)
+        }
         "rust" => lower_path.ends_with(".rs"),
-        "code" => matches!(kind, DiscoveredAssetKind::SourceCode | DiscoveredAssetKind::Script),
+        "code" => matches!(
+            kind,
+            DiscoveredAssetKind::SourceCode | DiscoveredAssetKind::Script
+        ),
         "ci" => kind == DiscoveredAssetKind::CiWorkflow,
         "docker" => kind == DiscoveredAssetKind::ContainerOrIac,
-        "non_doc" => !matches!(kind, DiscoveredAssetKind::Lockfile | DiscoveredAssetKind::Documentation),
+        "non_doc" => !matches!(
+            kind,
+            DiscoveredAssetKind::Lockfile | DiscoveredAssetKind::Documentation
+        ),
         _ => false,
     }
 }

@@ -7,7 +7,7 @@ use crate::domain::arch_models::{
     ClassProfile, ComplexityDistribution, EvidenceLevel, FunctionProfile, OwnershipStatus,
     ResponsibilityEntry, StateInventoryEntry, SubsystemProfile,
 };
-use crate::domain::graph_metrics::{detect_graph_cycles, CsrGraph};
+use crate::domain::graph_metrics::{CsrGraph, detect_graph_cycles};
 use crate::domain::models::Zone;
 use crate::plumbing::code_types::FileAnalysis;
 use crate::plumbing::path_utils::{is_test_file_path, normalize_slashes};
@@ -16,7 +16,9 @@ use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
 
 pub fn derive_subsystem_name(relative_path: &str, zone: Zone) -> String {
-    let clean = normalize_slashes(relative_path).trim_start_matches("./").to_string();
+    let clean = normalize_slashes(relative_path)
+        .trim_start_matches("./")
+        .to_string();
     let parts: Vec<&str> = clean.split('/').collect();
     match parts.as_slice() {
         ["src", sub, ..] if parts.len() >= 3 => format!("src/{sub}"),
@@ -34,9 +36,15 @@ pub fn stated_purpose_for_zone(zone: Zone, sub_name: &str) -> String {
     }
     match zone {
         Zone::Domain => "Pure business invariants, models, and domain rules (0% I/O)".to_string(),
-        Zone::Core => "Application orchestration coordinating domain rules via interfaces".to_string(),
-        Zone::Infrastructure => "External I/O, filesystem, network, and persistence adapters".to_string(),
-        Zone::Plumbing => "Stateless pure leaf utilities, parsers, and low-level helpers".to_string(),
+        Zone::Core => {
+            "Application orchestration coordinating domain rules via interfaces".to_string()
+        }
+        Zone::Infrastructure => {
+            "External I/O, filesystem, network, and persistence adapters".to_string()
+        }
+        Zone::Plumbing => {
+            "Stateless pure leaf utilities, parsers, and low-level helpers".to_string()
+        }
         Zone::Ui => "CLI, formatting, and user-facing presentation/composition".to_string(),
     }
 }
@@ -59,7 +67,11 @@ pub fn detect_subsystem_cycles(subsystems: &[SubsystemProfile]) -> Vec<Vec<Strin
     let g = CsrGraph::from_edge_list(subsystems.len(), &edges);
     detect_graph_cycles(&g)
         .into_iter()
-        .map(|cyc| cyc.into_iter().map(|idx| subsystems[idx as usize].name.clone()).collect())
+        .map(|cyc| {
+            cyc.into_iter()
+                .map(|idx| subsystems[idx as usize].name.clone())
+                .collect()
+        })
         .collect()
 }
 
@@ -89,7 +101,12 @@ pub fn index_tests_by_subject(
     for a in analyses {
         if is_test_file_path(&a.relative_path) {
             for imp in &a.imports {
-                if let Some(stem) = imp.specifier.rsplit('/').next().and_then(|s| s.split('.').next()) {
+                if let Some(stem) = imp
+                    .specifier
+                    .rsplit('/')
+                    .next()
+                    .and_then(|s| s.split('.').next())
+                {
                     map.entry(stem.to_ascii_lowercase())
                         .or_default()
                         .push(a.relative_path.clone());
@@ -193,10 +210,15 @@ pub fn build_responsibility_map(
                 "Distributed language primitive present across subsystems by design".to_string()
             }
             OwnershipStatus::Established => format!("Clearly owned by {}", sub_vec.join(", ")),
-            OwnershipStatus::Fragmented => format!("Fragmented across {} subsystems", sub_vec.len()),
-            OwnershipStatus::Concentrated => "Concentrated inside dumping-ground class(es)".to_string(),
+            OwnershipStatus::Fragmented => {
+                format!("Fragmented across {} subsystems", sub_vec.len())
+            }
+            OwnershipStatus::Concentrated => {
+                "Concentrated inside dumping-ground class(es)".to_string()
+            }
             OwnershipStatus::Unresolved => {
-                "Ownership cannot be conclusively established from static evidence alone".to_string()
+                "Ownership cannot be conclusively established from static evidence alone"
+                    .to_string()
             }
         };
 

@@ -24,15 +24,13 @@ use crate::domain::arch_models::{
     ArchitecturalBaseline, BaselineDiff, EntityExplainAnswer, RemediationDecision,
     RemediationProposal,
 };
-use crate::domain::doctor_models::{
-    build_arch_pillar, build_docs_pillar, build_hygiene_pillar, build_skills_pillar,
-    build_trust_pillar, synthesize_doctor_report, WorkspaceDoctorReport, WorkspaceInitReport,
-    INIT_SCHEMA_VERSION,
-};
 use crate::domain::docs_rules::DocsCheckReport;
-use crate::domain::hygiene_models::{
-    HygieneSchedulePolicy, HygieneSweepMode, HygieneSweepReport,
+use crate::domain::doctor_models::{
+    INIT_SCHEMA_VERSION, WorkspaceDoctorReport, WorkspaceInitReport, build_arch_pillar,
+    build_docs_pillar, build_hygiene_pillar, build_skills_pillar, build_trust_pillar,
+    synthesize_doctor_report,
 };
+use crate::domain::hygiene_models::{HygieneSchedulePolicy, HygieneSweepMode, HygieneSweepReport};
 use crate::domain::interfaces::{ISkillDeployer, IWorkspaceHygieneSweeper};
 use crate::domain::joy_rules::RuleExplanation;
 use crate::domain::models::{
@@ -53,9 +51,6 @@ use crate::domain::visual_docs::{
     ArchiveVerifyReport, VisualPlan, VisualPlateSpec, VisualRenderReport, VisualSweepReport,
     VisualTheme,
 };
-use crate::plumbing::bundled_skills::{
-    SkillDocument, SkillSummary, get_bundled_skill, list_bundled_skills,
-};
 use crate::infrastructure::arch_store::FsArchBaselineStore;
 use crate::infrastructure::disk_cache::{BinaryDiskCache, NoopAnalysisCache};
 use crate::infrastructure::docs_scanner::{
@@ -70,6 +65,9 @@ use crate::infrastructure::visual_archive::{
     sweep_and_seal_visuals_and_docs, verify_visual_archive,
 };
 use crate::infrastructure::zenith_store::FsZenithStore;
+use crate::plumbing::bundled_skills::{
+    SkillDocument, SkillSummary, get_bundled_skill, list_bundled_skills,
+};
 use std::path::{Path, PathBuf};
 
 /// Returns the compiled `meow-joy` crate version string.
@@ -274,7 +272,10 @@ pub fn zenith_observe(
 }
 
 /// Reads an existing Zenith session status from external state storage.
-pub fn zenith_status(session_id: &str, state_dir: Option<PathBuf>) -> Result<ZenithSession, String> {
+pub fn zenith_status(
+    session_id: &str,
+    state_dir: Option<PathBuf>,
+) -> Result<ZenithSession, String> {
     let scanner = FsWorkspaceScanner::new();
     let cache = NoopAnalysisCache;
     let store = FsZenithStore::new(state_dir);
@@ -290,7 +291,10 @@ pub fn zenith_list(state_dir: Option<PathBuf>) -> Result<Vec<ZenithSession>, Str
 }
 
 /// Finalizes an active Zenith session cleanly.
-pub fn zenith_finish(session_id: &str, state_dir: Option<PathBuf>) -> Result<ZenithSession, String> {
+pub fn zenith_finish(
+    session_id: &str,
+    state_dir: Option<PathBuf>,
+) -> Result<ZenithSession, String> {
     let scanner = FsWorkspaceScanner::new();
     let cache = NoopAnalysisCache;
     let store = FsZenithStore::new(state_dir);
@@ -367,8 +371,7 @@ pub fn hygiene_audit(
     policy: &HygieneSchedulePolicy,
     state_dir: Option<PathBuf>,
 ) -> Result<HygieneSweepReport, String> {
-    WorkspaceHygieneSweeper::with_state_dir(state_dir)
-        .audit_workspace(Path::new(root_dir), policy)
+    WorkspaceHygieneSweeper::with_state_dir(state_dir).audit_workspace(Path::new(root_dir), policy)
 }
 
 /// Executes a crash-safe, Git-tracked-safe workspace build-cache hygiene sweep.
@@ -379,8 +382,12 @@ pub fn hygiene_sweep(
     mode: HygieneSweepMode,
     state_dir: Option<PathBuf>,
 ) -> Result<HygieneSweepReport, String> {
-    WorkspaceHygieneSweeper::with_state_dir(state_dir)
-        .sweep_workspace(Path::new(root_dir), policy, force, mode)
+    WorkspaceHygieneSweeper::with_state_dir(state_dir).sweep_workspace(
+        Path::new(root_dir),
+        policy,
+        force,
+        mode,
+    )
 }
 
 /// Returns a structured JSON status snapshot of workspace hygiene policy, disk health, and ledger.
@@ -389,8 +396,7 @@ pub fn hygiene_status(
     policy: &HygieneSchedulePolicy,
     state_dir: Option<PathBuf>,
 ) -> Result<serde_json::Value, String> {
-    WorkspaceHygieneSweeper::with_state_dir(state_dir)
-        .status_snapshot(Path::new(root_dir), policy)
+    WorkspaceHygieneSweeper::with_state_dir(state_dir).status_snapshot(Path::new(root_dir), policy)
 }
 
 /// Runs native Documentation Sovereignty & Diátaxis Guardrails verification on `root_dir`.
@@ -403,10 +409,7 @@ pub fn docs_check(
 
 /// Evaluates documentation readiness and produces a grounded "Show, Less Tell" visual plan
 /// (AI image-generation briefs + deterministic Tier-2 SVG specs + Tier-4 Mermaid fallbacks).
-pub fn visual_plan(
-    root_dir: &str,
-    explicit_config: Option<&Path>,
-) -> Result<VisualPlan, String> {
+pub fn visual_plan(root_dir: &str, explicit_config: Option<&Path>) -> Result<VisualPlan, String> {
     build_visual_plan(root_dir, explicit_config)
 }
 
@@ -522,7 +525,10 @@ pub fn trust_verify_ledger_integrity(ledger: &TrustLedger) -> LedgerIntegrityRep
 }
 
 /// Loads the persisted external TRUST & INTEGRITY engagement ledger for `root_dir`.
-pub fn trust_ledger(root_dir: &str, state_dir: Option<PathBuf>) -> Result<Option<TrustLedger>, String> {
+pub fn trust_ledger(
+    root_dir: &str,
+    state_dir: Option<PathBuf>,
+) -> Result<Option<TrustLedger>, String> {
     let scanner = FsTrustScanner::new();
     let store = FsTrustStore::new(state_dir);
     TrustEngine::new(&scanner, &store).load_ledger(root_dir)
@@ -565,7 +571,9 @@ pub fn workspace_doctor(
     let started = std::time::Instant::now();
     let root = Path::new(root_dir);
     if !root.exists() || !root.is_dir() {
-        return Err(format!("Target directory does not exist or is not a directory: {root_dir}"));
+        return Err(format!(
+            "Target directory does not exist or is not a directory: {root_dir}"
+        ));
     }
 
     let audit_opts = AuditOptions {
@@ -580,15 +588,30 @@ pub fn workspace_doctor(
         let t_docs = s.spawn(|| docs_check(root_dir, None));
         let t_hyg = s.spawn(|| hygiene_audit(root_dir, &policy, state_dir.clone()));
         (
-            t_arch.join().unwrap_or_else(|_| Err("arch pillar panicked".to_string())),
-            t_trust.join().unwrap_or_else(|_| Err("trust pillar panicked".to_string())),
-            t_docs.join().unwrap_or_else(|_| Err("docs pillar panicked".to_string())),
-            t_hyg.join().unwrap_or_else(|_| Err("hygiene pillar panicked".to_string())),
+            t_arch
+                .join()
+                .unwrap_or_else(|_| Err("arch pillar panicked".to_string())),
+            t_trust
+                .join()
+                .unwrap_or_else(|_| Err("trust pillar panicked".to_string())),
+            t_docs
+                .join()
+                .unwrap_or_else(|_| Err("docs pillar panicked".to_string())),
+            t_hyg
+                .join()
+                .unwrap_or_else(|_| Err("hygiene pillar panicked".to_string())),
         )
     });
     let missing_skills: Vec<&str> = ["trust-integrity", "dogfood-qa", "visual-docs"]
         .into_iter()
-        .filter(|s| !root.join(".agents").join("skills").join(s).join("SKILL.md").exists())
+        .filter(|s| {
+            !root
+                .join(".agents")
+                .join("skills")
+                .join(s)
+                .join("SKILL.md")
+                .exists()
+        })
         .collect();
 
     let pillars = vec![
@@ -599,7 +622,11 @@ pub fn workspace_doctor(
         build_skills_pillar(root_dir, &missing_skills),
     ];
     let duration_ms = (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
-    Ok(synthesize_doctor_report(root_dir.to_string(), pillars, duration_ms))
+    Ok(synthesize_doctor_report(
+        root_dir.to_string(),
+        pillars,
+        duration_ms,
+    ))
 }
 
 /// One-command project onboarding (`meow-joy init`): deploys canonical skills + optional scaffolds,
@@ -615,14 +642,28 @@ pub fn workspace_init(
     let started = std::time::Instant::now();
     let skills_deploy = skills_deploy(root_dir, &["all".to_string()], include_scaffold, force)?;
     let mut warnings = Vec::new();
-    let arch_baseline_id = match arch_baseline(root_dir, use_cache, true, Some("init_baseline"), state_dir.clone(), cache_dir.clone()) {
+    let arch_baseline_id = match arch_baseline(
+        root_dir,
+        use_cache,
+        true,
+        Some("init_baseline"),
+        state_dir.clone(),
+        cache_dir.clone(),
+    ) {
         Ok(b) => Some(b.baseline_id),
         Err(e) => {
             warnings.push(format!("Arch baseline skipped: {e}"));
             None
         }
     };
-    let (trust_engagement_id, trust_merkle_root) = match trust_scan(root_dir, TrustMode::FullAudit, &[], true, Some("init-trust"), state_dir.clone()) {
+    let (trust_engagement_id, trust_merkle_root) = match trust_scan(
+        root_dir,
+        TrustMode::FullAudit,
+        &[],
+        true,
+        Some("init-trust"),
+        state_dir.clone(),
+    ) {
         Ok(t) => (Some(t.engagement_id), Some(t.merkle_root)),
         Err(e) => {
             warnings.push(format!("Trust baseline skipped: {e}"));
@@ -690,10 +731,12 @@ pub fn arch_diff(
     let store = FsArchBaselineStore::new(state_dir);
     if use_cache {
         let cache = BinaryDiskCache::new(cache_dir);
-        ArchEngine::new(&scanner, &cache, &store).diff_baselines(root_dir, before_id, after_id, true)
+        ArchEngine::new(&scanner, &cache, &store)
+            .diff_baselines(root_dir, before_id, after_id, true)
     } else {
         let cache = NoopAnalysisCache;
-        ArchEngine::new(&scanner, &cache, &store).diff_baselines(root_dir, before_id, after_id, false)
+        ArchEngine::new(&scanner, &cache, &store)
+            .diff_baselines(root_dir, before_id, after_id, false)
     }
 }
 
@@ -764,6 +807,16 @@ pub fn arch_list_baselines(
     ArchEngine::new(&scanner, &cache, &store).list_baselines(root_dir)
 }
 
+/// Loads saved architectural baseline snapshots in chronological order for `root_dir`.
+pub fn arch_history_baselines(
+    root_dir: &str,
+    state_dir: Option<PathBuf>,
+) -> Result<Vec<ArchitecturalBaseline>, String> {
+    let scanner = FsWorkspaceScanner::new();
+    let store = FsArchBaselineStore::new(state_dir);
+    ArchEngine::new(&scanner, &NoopAnalysisCache, &store).load_history(root_dir)
+}
+
 /// Records a Merkle-bound remediation decision (`approved|rejected|deferred`) for `proposal_id`.
 pub fn arch_decide(
     root_dir: &str,
@@ -778,11 +831,21 @@ pub fn arch_decide(
     let store = FsArchBaselineStore::new(state_dir);
     if use_cache {
         let cache = BinaryDiskCache::new(cache_dir);
-        ArchEngine::new(&scanner, &cache, &store)
-            .record_decision(root_dir, proposal_id, status, rationale, true)
+        ArchEngine::new(&scanner, &cache, &store).record_decision(
+            root_dir,
+            proposal_id,
+            status,
+            rationale,
+            true,
+        )
     } else {
         let cache = NoopAnalysisCache;
-        ArchEngine::new(&scanner, &cache, &store)
-            .record_decision(root_dir, proposal_id, status, rationale, false)
+        ArchEngine::new(&scanner, &cache, &store).record_decision(
+            root_dir,
+            proposal_id,
+            status,
+            rationale,
+            false,
+        )
     }
 }

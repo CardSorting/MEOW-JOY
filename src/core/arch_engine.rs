@@ -4,21 +4,23 @@
 //! baseline construction, kernel bloat detection, historical diffing, and entity explainability.
 //! Zero direct I/O; zero `infrastructure` or `ui` imports.
 
-use crate::domain::arch_baseline::{build_inventory, BuiltInventory};
+use crate::domain::arch_baseline::{BuiltInventory, build_inventory};
 use crate::domain::arch_intelligence::{compute_economics, detect_kernel_and_arch_findings};
-use crate::domain::arch_remediation::{
-    compare_baselines, explain_entity, generate_remediation_proposals,
-};
 use crate::domain::arch_models::{
     ArchitecturalBaseline, BaselineDiff, EntityExplainAnswer, RemediationDecision,
     RemediationProposal,
+};
+use crate::domain::arch_remediation::{
+    compare_baselines, explain_entity, generate_remediation_proposals,
 };
 use crate::domain::interfaces::{IAnalysisCache, IArchBaselineStore, IWorkspaceScanner};
 use crate::plumbing::code_types::FileAnalysis;
 use crate::plumbing::oxc_analyzer::{analyze_js_ts_file, is_oxc_supported_extension};
 use crate::plumbing::polyglot_scanner::analyze_polyglot_file;
 use crate::plumbing::rot_healer::blake3_hex;
-use crate::plumbing::test_extractor::{extract_tests_from_file, is_sweepable_test_file, ExtractedTestCase};
+use crate::plumbing::test_extractor::{
+    ExtractedTestCase, extract_tests_from_file, is_sweepable_test_file,
+};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -32,7 +34,11 @@ pub struct ArchEngine<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBasel
 
 impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEngine<'a, S, C, B> {
     pub fn new(scanner: &'a S, cache: &'a C, store: &'a B) -> Self {
-        Self { scanner, cache, store }
+        Self {
+            scanner,
+            cache,
+            store,
+        }
     }
 
     pub fn build_baseline(
@@ -58,10 +64,9 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEng
                 .store
                 .load_baseline(root_dir, id)?
                 .ok_or_else(|| format!("Baseline `{id}` not found for {root_dir}"))?,
-            None => self
-                .store
-                .load_latest_baseline(root_dir)?
-                .ok_or_else(|| format!("No saved baseline found for {root_dir}; run `arch baseline --save` first"))?,
+            None => self.store.load_latest_baseline(root_dir)?.ok_or_else(|| {
+                format!("No saved baseline found for {root_dir}; run `arch baseline --save` first")
+            })?,
         };
         let after = match after_id {
             Some(id) => self
@@ -97,7 +102,8 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEng
                 .find(|d| d.proposal_id == p.proposal_id)
             {
                 // Merkle-bound authorization: stale approvals on a changed workspace are automatically revoked!
-                p.authorized = latest.status == "approved" && latest.merkle_root == baseline.merkle_root;
+                p.authorized =
+                    latest.status == "approved" && latest.merkle_root == baseline.merkle_root;
             }
         }
         Ok(baseline.proposals)
@@ -144,6 +150,17 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEng
 
     pub fn list_baselines(&self, root_dir: &str) -> Result<Vec<String>, String> {
         self.store.list_baselines(root_dir)
+    }
+
+    pub fn load_history(&self, root_dir: &str) -> Result<Vec<ArchitecturalBaseline>, String> {
+        let ids = self.store.list_baselines(root_dir)?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in &ids {
+            if let Ok(Some(b)) = self.store.load_baseline(root_dir, id) {
+                out.push(b);
+            }
+        }
+        Ok(out)
     }
 
     fn analyze_internal(
@@ -204,7 +221,9 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEng
             .files
             .par_iter()
             .filter(|e| is_sweepable_test_file(&e.relative_path, &e.extension, &e.content))
-            .flat_map(|e| extract_tests_from_file(&e.relative_path, &e.extension, &e.content, &e.content_hash))
+            .flat_map(|e| {
+                extract_tests_from_file(&e.relative_path, &e.extension, &e.content, &e.content_hash)
+            })
             .collect();
 
         let inv = build_inventory(&analyses, &scanned.package_entry_points, &tests, &config);

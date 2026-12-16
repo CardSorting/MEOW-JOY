@@ -1,5 +1,5 @@
 // [LAYER: PLUMBING]
-//! Compile-time bundled canonical `MEOW-JOY` agent skills (`trust-integrity`, `visual-docs`, `dogfood-qa`).
+//! Compile-time bundled canonical `MEOW-JOY` agent skills (`trust-integrity`, `visual-docs`, `dogfood-qa`, `zenith-long-horizon`).
 //! Served over the versioned `meow-joy/v1` protocol (`skills.list`, `skills.get`, `skills.deploy`)
 //! and CLI (`meow-joy skills`, `meow-joy trust deploy`) so any external repository or agent harness
 //! can consume and deploy skills natively with ZERO duplicated Markdown files.
@@ -39,8 +39,7 @@ pub struct SkillReferenceDoc {
 }
 
 // --- visual-docs ---
-const VISUAL_DOCS_SKILL: &str =
-    include_str!("../../.agents/skills/visual-docs/SKILL.md");
+const VISUAL_DOCS_SKILL: &str = include_str!("../../.agents/skills/visual-docs/SKILL.md");
 const VISUAL_DOCS_PEDAGOGY_REF: &str =
     include_str!("../../.agents/skills/visual-docs/references/pedagogy-and-design-system.md");
 const VISUAL_DOCS_FALLBACK_REF: &str =
@@ -49,8 +48,7 @@ const VISUAL_DOCS_SCRIPT: &str =
     include_str!("../../.agents/skills/visual-docs/scripts/trigger-visual-docs.sh");
 
 // --- dogfood-qa ---
-const DOGFOOD_QA_SKILL: &str =
-    include_str!("../../.agents/skills/dogfood-qa/SKILL.md");
+const DOGFOOD_QA_SKILL: &str = include_str!("../../.agents/skills/dogfood-qa/SKILL.md");
 const DOGFOOD_QA_LEDGER_REF: &str =
     include_str!("../../.agents/skills/dogfood-qa/references/evidence-ledger-template.md");
 const DOGFOOD_QA_CORPUS_REF: &str =
@@ -61,8 +59,7 @@ const DOGFOOD_QA_MATRIX_REF: &str =
     include_str!("../../.agents/skills/dogfood-qa/references/workflow-matrix.md");
 
 // --- trust-integrity (Zenith Assurance Architecture) ---
-const TRUST_INTEGRITY_SKILL: &str =
-    include_str!("../../.agents/skills/trust-integrity/SKILL.md");
+const TRUST_INTEGRITY_SKILL: &str = include_str!("../../.agents/skills/trust-integrity/SKILL.md");
 const TRUST_MANDATE_REF: &str =
     include_str!("../../.agents/skills/trust-integrity/mandate/charter.md");
 const TRUST_METHODOLOGY_REF: &str =
@@ -81,6 +78,16 @@ const TRUST_TEMPLATES_REF: &str =
     include_str!("../../.agents/skills/trust-integrity/templates/engagement-artifacts.md");
 const TRUST_AUDIT_SCRIPT: &str =
     include_str!("../../.agents/skills/trust-integrity/scripts/run-trust-audit.sh");
+
+// --- zenith-long-horizon ---
+const ZENITH_LONG_HORIZON_SKILL: &str =
+    include_str!("../../.agents/skills/zenith-long-horizon/SKILL.md");
+const ZENITH_HYBRID_PATTERNS_REF: &str = include_str!(
+    "../../.agents/skills/zenith-long-horizon/references/hybrid-contention-patterns.md"
+);
+const ZENITH_VERIFICATION_BENCH_REF: &str = include_str!(
+    "../../.agents/skills/zenith-long-horizon/references/verification-economics-and-benchmarking.md"
+);
 
 /// Lists all canonical skills bundled inside this `MEOW-JOY` binary/crate.
 pub fn list_bundled_skills() -> Vec<SkillSummary> {
@@ -135,6 +142,20 @@ pub fn list_bundled_skills() -> Vec<SkillSummary> {
                 "references/regression-corpus.md".to_string(),
                 "references/rot-to-qa-architecture.md".to_string(),
                 "references/workflow-matrix.md".to_string(),
+            ],
+        },
+        SkillSummary {
+            name: "zenith-long-horizon".to_string(),
+            version: "v1.0.0".to_string(),
+            summary: "Long-horizon multi-runtime agentic engineering doctrine: fixed-floor invariants, hybrid hot-path contention avoidance, bounded state & ABA-safe registries, deterministic concurrency barriers, and empirical benchmarking.".to_string(),
+            triggers: vec![
+                "multi-pass architectural refactoring or complexity/state hardening".to_string(),
+                "resolving worker/DO contention, saturation, or deadlocks".to_string(),
+                "long-horizon empirical benchmarking and 3-methodology documentation".to_string(),
+            ],
+            references: vec![
+                "references/hybrid-contention-patterns.md".to_string(),
+                "references/verification-economics-and-benchmarking.md".to_string(),
             ],
         },
     ]
@@ -205,6 +226,20 @@ pub fn get_bundled_skill(name: &str, include_references: bool) -> Option<SkillDo
                     ref_doc("references/regression-corpus.md", DOGFOOD_QA_CORPUS_REF, false),
                     ref_doc("references/rot-to-qa-architecture.md", DOGFOOD_QA_ROT_REF, false),
                     ref_doc("references/workflow-matrix.md", DOGFOOD_QA_MATRIX_REF, false),
+                ]
+            } else {
+                Vec::new()
+            },
+        }),
+        "zenith-long-horizon" | "zenith" | "long-horizon" => Some(SkillDocument {
+            name: "zenith-long-horizon".to_string(),
+            version: "v1.0.0".to_string(),
+            summary: "Long-horizon multi-runtime agentic engineering doctrine: fixed-floor invariants, hybrid hot-path contention avoidance, ABA-safe registries, and empirical benchmarking.".to_string(),
+            content: ZENITH_LONG_HORIZON_SKILL.to_string(),
+            references: if include_references {
+                vec![
+                    ref_doc("references/hybrid-contention-patterns.md", ZENITH_HYBRID_PATTERNS_REF, false),
+                    ref_doc("references/verification-economics-and-benchmarking.md", ZENITH_VERIFICATION_BENCH_REF, false),
                 ]
             } else {
                 Vec::new()

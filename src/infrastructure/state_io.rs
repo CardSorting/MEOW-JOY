@@ -7,7 +7,7 @@
 //! - Unified env precedence: `MEOW_JOY_STATE_DIR` -> `XDG_STATE_HOME/meow-joy` -> `~/.local/state/meow-joy`.
 
 use fs2::FileExt;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

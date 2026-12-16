@@ -57,7 +57,11 @@ pub fn analyze_workspace_rot(
     rot_local_only: bool,
 ) -> WorkspaceRotOutcome {
     let n = analyses.len();
-    let severity = if is_zenith { Severity::Error } else { Severity::Warning };
+    let severity = if is_zenith {
+        Severity::Error
+    } else {
+        Severity::Warning
+    };
     let local_severity = if is_zenith || rot_local_only {
         Severity::Error
     } else {
@@ -203,7 +207,10 @@ pub fn analyze_workspace_rot(
                 local_severity,
                 &a.relative_path,
                 u.line,
-                format!("Dead {kind} `{}` from `{}` is never referenced", u.local_name, u.specifier),
+                format!(
+                    "Dead {kind} `{}` from `{}` is never referenced",
+                    u.local_name, u.specifier
+                ),
             );
         }
 
@@ -217,13 +224,17 @@ pub fn analyze_workspace_rot(
                     local_severity,
                     &a.relative_path,
                     d.line,
-                    format!("Dead internal {} `{}` is never referenced in this file", d.kind, d.name),
+                    format!(
+                        "Dead internal {} `{}` is never referenced in this file",
+                        d.kind, d.name
+                    ),
                 );
             }
 
             for s in &a.rot.legacy_sediment {
                 // For @deprecated or Legacy* exported symbols, only flag if zero external consumers
-                let is_exported_and_used = (s.kind == "DEPRECATED_DECLARATION" || s.kind == "LEGACY_SHIM_NAME")
+                let is_exported_and_used = (s.kind == "DEPRECATED_DECLARATION"
+                    || s.kind == "LEGACY_SHIM_NAME")
                     && (wildcard_consumed[i] || live_imported_symbols[i].contains(&s.name));
                 if !is_exported_and_used {
                     summary.legacy_sediment_count += 1;
@@ -252,7 +263,10 @@ pub fn analyze_workspace_rot(
                 );
             }
 
-            if a.rot.is_hollow_wrapper && !is_barrel_file_name(&a.relative_path) && !prod_seeds.contains(&i) {
+            if a.rot.is_hollow_wrapper
+                && !is_barrel_file_name(&a.relative_path)
+                && !prod_seeds.contains(&i)
+            {
                 summary.barrel_rot_count += 1;
                 summary.file_local_rot_count += 1;
                 push_diag(
@@ -263,7 +277,10 @@ pub fn analyze_workspace_rot(
                     1,
                     format!(
                         "[HOLLOW_WRAPPER_MODULE] {}",
-                        a.rot.hollow_wrapper_detail.as_deref().unwrap_or("Hollow pass-through wrapper module")
+                        a.rot
+                            .hollow_wrapper_detail
+                            .as_deref()
+                            .unwrap_or("Hollow pass-through wrapper module")
                     ),
                 );
             }
@@ -425,7 +442,10 @@ pub fn analyze_workspace_rot(
             summary.clone_cluster_count += 1;
             summary.graph_rot_count += 1;
             let first = entries[0];
-            let second = entries.iter().find(|e| e.0 != first.0).unwrap_or(&entries[1]);
+            let second = entries
+                .iter()
+                .find(|e| e.0 != first.0)
+                .unwrap_or(&entries[1]);
             push_diag(
                 &mut diagnostics,
                 "SPI-109",
@@ -441,7 +461,11 @@ pub fn analyze_workspace_rot(
     }
 
     summary.total_rot_findings = summary.file_local_rot_count + summary.graph_rot_count;
-    let code_file_count = analyses.iter().filter(|a| is_code_file(&a.extension)).count().max(1);
+    let code_file_count = analyses
+        .iter()
+        .filter(|a| is_code_file(&a.extension))
+        .count()
+        .max(1);
     let penalty = (summary.total_rot_findings as f64 / code_file_count as f64) * 35.0
         + (summary.dead_feature_island_count as f64 * 8.0);
     summary.rot_index = (100.0 - penalty).clamp(0.0, 100.0);
@@ -473,7 +497,10 @@ fn is_top_level_entrypoint(rel: &str) -> bool {
         return false;
     }
     let stem = fname.split('.').next().unwrap_or("");
-    matches!(stem, "index" | "main" | "lib" | "app" | "cli" | "server" | "portable")
+    matches!(
+        stem,
+        "index" | "main" | "lib" | "app" | "cli" | "server" | "portable"
+    )
 }
 
 fn bfs_reachable(n: usize, seeds: &[usize], adj: &[Vec<usize>]) -> Vec<bool> {
@@ -513,7 +540,11 @@ fn push_diag(
         file: file.to_string(),
         line,
         message,
-        sop: info.as_ref().map(|i| i.sop).unwrap_or("SOP: PRUNE_ROT").to_string(),
+        sop: info
+            .as_ref()
+            .map(|i| i.sop)
+            .unwrap_or("SOP: PRUNE_ROT")
+            .to_string(),
         remediation: info
             .as_ref()
             .map(|i| i.remediation)

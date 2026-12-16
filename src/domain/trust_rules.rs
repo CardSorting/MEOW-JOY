@@ -10,6 +10,9 @@ use crate::domain::trust_assessment::{
     build_system_discovery, build_threat_model, group_systemic_root_causes,
     select_adaptive_disciplines,
 };
+pub use crate::domain::trust_diff::{
+    SecurityRuleExplanation, explain_security_rule, list_security_rules,
+};
 use crate::domain::trust_diff::{
     extract_critical_asset_hashes, seal_ledger_mutation, verify_ledger_integrity,
 };
@@ -18,9 +21,6 @@ use crate::domain::trust_models::{
     FindingDisposition, FindingSeverity, RemediationPriority, SystemDiscovery,
     TrustDecisionRequest, TrustFinding, TrustLedger, TrustMode, TrustScanReport,
     TrustVerifyRequest, TrustWorkspaceSnapshot, VerificationLevel, VerificationRecord,
-};
-pub use crate::domain::trust_diff::{
-    explain_security_rule, list_security_rules, SecurityRuleExplanation,
 };
 use crate::plumbing::rot_healer::blake3_hex;
 use crate::plumbing::security_scanner::RawSecuritySignal;
@@ -63,8 +63,13 @@ fn determine_assurance_status(
     let open_crit_high = findings
         .iter()
         .filter(|f| {
-            matches!(f.disposition, FindingDisposition::Open | FindingDisposition::InInvestigation)
-                && matches!(f.severity, FindingSeverity::Critical | FindingSeverity::High)
+            matches!(
+                f.disposition,
+                FindingDisposition::Open | FindingDisposition::InInvestigation
+            ) && matches!(
+                f.severity,
+                FindingSeverity::Critical | FindingSeverity::High
+            )
         })
         .count();
 
@@ -196,7 +201,9 @@ fn mode_matches_category(mode: TrustMode, category: &str) -> bool {
                 | "cryptography_and_transport"
         ),
         TrustMode::SupplyChain => matches!(category, "supply_chain" | "secret_exposure"),
-        TrustMode::Resilience => matches!(category, "observability_and_resilience" | "supply_chain"),
+        TrustMode::Resilience => {
+            matches!(category, "observability_and_resilience" | "supply_chain")
+        }
     }
 }
 
@@ -226,7 +233,9 @@ fn synthesize_findings(
 
     for sig in &snapshot.raw_signals {
         if !scope_filter.is_empty()
-            && !scope_filter.iter().any(|s| sig.file.starts_with(s) || sig.file == *s)
+            && !scope_filter
+                .iter()
+                .any(|s| sig.file.starts_with(s) || sig.file == *s)
         {
             continue;
         }
@@ -269,12 +278,21 @@ fn append_structural_repo_findings(
     }
 }
 
-fn build_missing_lockfile_finding(discovery: &SystemDiscovery, mode: TrustMode) -> Option<TrustFinding> {
-    if discovery.manifests.is_empty() || !discovery.lockfiles.is_empty() || !mode_matches_category(mode, "supply_chain") {
+fn build_missing_lockfile_finding(
+    discovery: &SystemDiscovery,
+    mode: TrustMode,
+) -> Option<TrustFinding> {
+    if discovery.manifests.is_empty()
+        || !discovery.lockfiles.is_empty()
+        || !mode_matches_category(mode, "supply_chain")
+    {
         return None;
     }
     let comp = discovery.manifests[0].clone();
-    let snippet = format!("Manifests: {} (0 lockfiles discovered)", discovery.manifests.join(", "));
+    let snippet = format!(
+        "Manifests: {} (0 lockfiles discovered)",
+        discovery.manifests.join(", ")
+    );
     Some(TrustFinding {
         id: stable_finding_id("SEC-405", &comp, &snippet),
         rule_id: "SEC-405".to_string(),
@@ -302,10 +320,16 @@ fn build_missing_lockfile_finding(discovery: &SystemDiscovery, mode: TrustMode) 
 }
 
 fn build_missing_ci_finding(discovery: &SystemDiscovery, mode: TrustMode) -> Option<TrustFinding> {
-    if !discovery.ci_workflows.is_empty() || discovery.source_files_count == 0 || !mode_matches_category(mode, "observability_and_resilience") {
+    if !discovery.ci_workflows.is_empty()
+        || discovery.source_files_count == 0
+        || !mode_matches_category(mode, "observability_and_resilience")
+    {
         return None;
     }
-    let snippet = format!("{} source files inspected; 0 CI/CD workflow files found", discovery.source_files_count);
+    let snippet = format!(
+        "{} source files inspected; 0 CI/CD workflow files found",
+        discovery.source_files_count
+    );
     Some(TrustFinding {
         id: stable_finding_id("SEC-602", ".", &snippet),
         rule_id: "SEC-602".to_string(),
@@ -338,7 +362,11 @@ fn signal_to_finding(sig: &RawSecuritySignal) -> TrustFinding {
     let priority = compute_remediation_priority(sev, conf);
     let id = stable_finding_id(&sig.rule_id, &sig.file, &sig.redacted_snippet);
     let evidence_hash = blake3_hex(
-        format!("{}|{}|{}|{}", sig.rule_id, sig.file, sig.line, sig.redacted_snippet).as_bytes(),
+        format!(
+            "{}|{}|{}|{}",
+            sig.rule_id, sig.file, sig.line, sig.redacted_snippet
+        )
+        .as_bytes(),
     );
 
     TrustFinding {
@@ -441,7 +469,8 @@ pub fn merge_into_ledger(
     let mut auto_remediated = 0usize;
     if report.mode == TrustMode::FullAudit {
         for prev in &mut ledger.findings {
-            if !current_ids.contains(prev.id.as_str()) && prev.disposition == FindingDisposition::Open
+            if !current_ids.contains(prev.id.as_str())
+                && prev.disposition == FindingDisposition::Open
             {
                 prev.disposition = FindingDisposition::Remediated;
                 if prev.verification_level < VerificationLevel::Level2AutomatedValidation {
@@ -520,7 +549,9 @@ fn validate_verification_gates(
         return Err("Verifier identity must not be empty (§20 Accountability).".to_string());
     }
     if evidence_summary.trim().is_empty() {
-        return Err("Evidence summary is required to record verification (§4 Evidence-First).".to_string());
+        return Err(
+            "Evidence summary is required to record verification (§4 Evidence-First).".to_string(),
+        );
     }
     let separated = implementer
         .map(|imp| !imp.trim().eq_ignore_ascii_case(verifier_clean))
@@ -658,7 +689,8 @@ pub fn apply_decision_record(
             req.validation_requirements.trim().to_string()
         },
         review_conditions: if req.review_conditions.trim().is_empty() {
-            "Reassess on dependency change, boundary change, or security incident (§42).".to_string()
+            "Reassess on dependency change, boundary change, or security incident (§42)."
+                .to_string()
         } else {
             req.review_conditions.trim().to_string()
         },

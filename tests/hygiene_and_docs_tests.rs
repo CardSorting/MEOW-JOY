@@ -3,9 +3,7 @@
 //! sub-second nanosecond mtime ordering, observability warnings) and native `docs-check`.
 
 use meow_joy::domain::hygiene_models::{HygieneSchedulePolicy, HygieneSweepMode};
-use meow_joy::infrastructure::hygiene_ops::{
-    remove_confined_target, try_acquire_build_dir_locks,
-};
+use meow_joy::infrastructure::hygiene_ops::{remove_confined_target, try_acquire_build_dir_locks};
 use meow_joy::infrastructure::hygiene_surgical::surgical_rust_target_pass;
 use std::fs;
 use std::path::Path;
@@ -46,7 +44,11 @@ fn hygiene_surgical_nanosecond_ordering_never_inverts_same_second_hashes() {
         !older_lex_bigger.exists(),
         "older ffff... dep must be pruned even though lexicographically larger"
     );
-    assert!(!target.join("debug/.fingerprint/serde-ffffffffffffffff").exists());
+    assert!(
+        !target
+            .join("debug/.fingerprint/serde-ffffffffffffffff")
+            .exists()
+    );
     assert!(
         newer_lex_smaller.is_file(),
         "newer 0000... dep must be preserved"
@@ -64,7 +66,10 @@ fn hygiene_fs2_kernel_lock_and_malformed_override_observability() {
 
     write_bytes(&root.join("Cargo.toml"), 64);
     write_bytes(&root.join("target/.cargo-lock"), 0);
-    write_bytes(&root.join("target/debug/deps/liba-1111111111111111.rlib"), 4_096);
+    write_bytes(
+        &root.join("target/debug/deps/liba-1111111111111111.rlib"),
+        4_096,
+    );
     fs::create_dir_all(root.join(".meow-joy")).unwrap();
     fs::write(root.join(".meow-joy/hygiene.json"), "{ malformed json!").unwrap();
 
@@ -88,7 +93,9 @@ fn hygiene_fs2_kernel_lock_and_malformed_override_observability() {
     )
     .unwrap();
     assert!(
-        rep.warnings.iter().any(|w| w.contains("Invalid JSON in hygiene override")),
+        rep.warnings
+            .iter()
+            .any(|w| w.contains("Invalid JSON in hygiene override")),
         "expected malformed override warning, got: {:?}",
         rep.warnings
     );
@@ -194,9 +201,18 @@ fn secret_redactor_masks_stripe_and_webhook_secrets() {
     let input = format!("stripe={sk_live} restricted={rk_live} hook={whsec} ok=hello_world");
     let redacted = DeterministicSecretRedactor::redact(&input);
 
-    assert!(!redacted.contains(&sk_live), "sk_live must be redacted: {redacted}");
-    assert!(!redacted.contains(&rk_live), "rk_live must be redacted: {redacted}");
-    assert!(!redacted.contains(&whsec), "whsec must be redacted: {redacted}");
+    assert!(
+        !redacted.contains(&sk_live),
+        "sk_live must be redacted: {redacted}"
+    );
+    assert!(
+        !redacted.contains(&rk_live),
+        "rk_live must be redacted: {redacted}"
+    );
+    assert!(
+        !redacted.contains(&whsec),
+        "whsec must be redacted: {redacted}"
+    );
     assert!(redacted.contains("ok=hello_world"));
 }
 
@@ -217,7 +233,7 @@ fn traversal_guard_ignores_meow_and_heav3ns_trash_and_state_dirs() {
 #[test]
 fn fuzzy_patch_and_shell_guard_core_contracts() {
     use meow_joy::plumbing::fuzzy_patch::DeterministicPatchEngine;
-    use meow_joy::plumbing::shell_guard::{split_top_level_statements, ShellCommandGuard};
+    use meow_joy::plumbing::shell_guard::{ShellCommandGuard, split_top_level_statements};
 
     let diff = "--- a/demo.rs\n+++ b/demo.rs\n@@ -1,3 +1,3 @@\n fn main() {\n-    println!(\"old\");\n+    println!(\"new\");\n }\n";
     let ops = DeterministicPatchEngine::parse_unified(diff);
@@ -334,7 +350,11 @@ fn project_discovery_text_diff_and_hash_utils_contracts() {
     .unwrap();
     fs::write(tmp.path().join("Cargo.toml"), "[package]\nname=\"demo\"\n").unwrap();
     let targets = discover_workspace_targets(tmp.path(), None);
-    assert!(targets.iter().any(|t| t["id"] == "npm-dev" && t["preview"] == "http://localhost:5173"));
+    assert!(
+        targets
+            .iter()
+            .any(|t| t["id"] == "npm-dev" && t["preview"] == "http://localhost:5173")
+    );
     assert!(targets.iter().any(|t| t["id"] == "cargo-test"));
 
     let (port, _) = allocate_free_local_port(None).expect("must allocate ephemeral free port");
@@ -385,8 +405,14 @@ fn git_porcelain_unescapes_octal_utf8_paths_and_respects_commented_includes() {
     );
     // Inline comment on `[include]` MUST still fail-open (`None`)!
     let cfg_with_commented_include = "[include] # local overrides\n\tpath = ~/.gitconfig.local\n";
-    assert_eq!(parse_git_config_has_remote(cfg_with_commented_include), None);
-    assert_eq!(parse_git_config_origin_url(cfg_with_commented_include), None);
+    assert_eq!(
+        parse_git_config_has_remote(cfg_with_commented_include),
+        None
+    );
+    assert_eq!(
+        parse_git_config_origin_url(cfg_with_commented_include),
+        None
+    );
 
     let cfg_with_commented_origin =
         "[remote \"origin\"] # primary\n\turl = https://github.com/org/repo.git # upstream\n";
@@ -430,8 +456,8 @@ fn bind_free_loopback_listener_binds_nonblocking_loopback_port() {
 #[test]
 fn seatbelt_profile_carves_out_meow_joy_and_blocks_developer_credentials() {
     use meow_joy::plumbing::seatbelt_profile::{
-        build_macos_seatbelt_invocation, inspect_command_security, CommandSecurityVerdict,
-        SeatbeltSandboxMode,
+        CommandSecurityVerdict, SeatbeltSandboxMode, build_macos_seatbelt_invocation,
+        inspect_command_security,
     };
 
     let tmp = TempDir::new().unwrap();
@@ -450,12 +476,16 @@ fn seatbelt_profile_carves_out_meow_joy_and_blocks_developer_credentials() {
     .expect("workspace-write mode must emit seatbelt profile");
 
     assert!(
-        inv.parameters.iter().any(|(_, v)| v.ends_with("/.meow-joy")),
+        inv.parameters
+            .iter()
+            .any(|(_, v)| v.replace('\\', "/").ends_with("/.meow-joy")),
         "seatbelt must carve out .meow-joy as read-only"
     );
     for cred in [".pypirc", ".config/gh/hosts.yml", ".config/wrangler"] {
         assert!(
-            inv.parameters.iter().any(|(_, v)| v.ends_with(cred)),
+            inv.parameters
+                .iter()
+                .any(|(_, v)| v.replace('\\', "/").ends_with(cred)),
             "seatbelt must block home credential path '{cred}'"
         );
     }
@@ -508,7 +538,7 @@ fn workspace_fs_confinement_bounded_readers_atomic_write_and_suggestions() {
 /// (`env|curl ...` and `cat ~/.ssh/id_rsa|curl ...`).
 #[test]
 fn seatbelt_blocks_nospace_pipe_exfiltration_into_curl() {
-    use meow_joy::plumbing::seatbelt_profile::{inspect_command_security, CommandSecurityVerdict};
+    use meow_joy::plumbing::seatbelt_profile::{CommandSecurityVerdict, inspect_command_security};
 
     assert!(
         matches!(
@@ -559,8 +589,16 @@ fn workspace_index_builds_caches_invalidates_and_respects_gitignore() {
     let (idx, hit1) = get_or_build_workspace_index(ws);
     assert!(!hit1);
     assert!(idx.entries.iter().any(|e| e.rel_path == "src/app.rs"));
-    assert!(!idx.entries.iter().any(|e| e.rel_path.starts_with("ignored_dir/")));
-    assert!(!idx.entries.iter().any(|e| e.rel_path.contains(".meow-sweep-trash-")));
+    assert!(
+        !idx.entries
+            .iter()
+            .any(|e| e.rel_path.starts_with("ignored_dir/"))
+    );
+    assert!(
+        !idx.entries
+            .iter()
+            .any(|e| e.rel_path.contains(".meow-sweep-trash-"))
+    );
 
     // Bounded cached read + invalidation after mutation.
     let app_path = ws.join("src/app.rs");

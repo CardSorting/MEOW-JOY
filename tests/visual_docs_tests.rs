@@ -19,9 +19,12 @@ fn visual_docs_trigger_svg_fallback_escaping_confinement_and_protocol_contract()
     fs::create_dir_all(ws.join("docs")).unwrap();
 
     // Prose-heavy README with zero visuals triggers `visual_trigger_ready` once docs pass
-    let mut prose = String::from("<!-- [LAYER: UI] -->\n<!-- [DOC-VERSION: v1.2.0] -->\n# Engine\n\n");
+    let mut prose =
+        String::from("<!-- [LAYER: UI] -->\n<!-- [DOC-VERSION: v1.2.0] -->\n# Engine\n\n");
     for i in 1..=25 {
-        prose.push_str(&format!("Paragraph {i} explaining subsystem design details.\n"));
+        prose.push_str(&format!(
+            "Paragraph {i} explaining subsystem design details.\n"
+        ));
     }
     fs::write(ws.join("README.md"), &prose).unwrap();
 
@@ -150,8 +153,13 @@ fn visual_docs_trigger_svg_fallback_escaping_confinement_and_protocol_contract()
     let mut bad_spec = all_specs[0].clone();
     bad_spec.filename = "../escape.svg".into();
     assert!(
-        meow_joy::visual_render(&[bad_spec], &ws.join("docs/visuals"), VisualTheme::Dark, false)
-            .is_err()
+        meow_joy::visual_render(
+            &[bad_spec],
+            &ws.join("docs/visuals"),
+            VisualTheme::Dark,
+            false
+        )
+        .is_err()
     );
 
     // Protocol v1 `visual.plan` -> `visual.render` round-trip + post-render `docs_check` green
@@ -176,12 +184,22 @@ fn visual_docs_trigger_svg_fallback_escaping_confinement_and_protocol_contract()
             "writeGuide": true
         }),
     });
-    assert!(render_resp.ok, "visual.render failed: {:?}", render_resp.error);
+    assert!(
+        render_resp.ok,
+        "visual.render failed: {:?}",
+        render_resp.error
+    );
     let guide = fs::read_to_string(out_dir.join("VISUAL_GUIDE.md")).unwrap();
-    assert_eq!(extract_doc_version_header(&guide).as_deref(), Some("v1.0.0"));
+    assert_eq!(
+        extract_doc_version_header(&guide).as_deref(),
+        Some("v1.0.0")
+    );
 
     let post_check = meow_joy::docs_check(ws.to_str().unwrap(), None).unwrap();
-    assert!(post_check.passed, "post-render docs_check failed: {post_check:?}");
+    assert!(
+        post_check.passed,
+        "post-render docs_check failed: {post_check:?}"
+    );
     assert!(post_check.visual_readiness.visual_assets_found >= 2);
     assert!(post_check.visual_readiness.missing_alt_text.is_empty());
 
@@ -191,7 +209,11 @@ fn visual_docs_trigger_svg_fallback_escaping_confinement_and_protocol_contract()
         "<!-- [LAYER: UI] -->\n![](visuals/01_docs_architecture_v1.0.0.svg)\n",
     )
     .unwrap();
-    fs::write(ws.join("docs.config.json"), r#"{"requireVisualAltText": true}"#).unwrap();
+    fs::write(
+        ws.join("docs.config.json"),
+        r#"{"requireVisualAltText": true}"#,
+    )
+    .unwrap();
     let alt_check = meow_joy::docs_check(ws.to_str().unwrap(), None).unwrap();
     assert!(!alt_check.passed);
     assert_eq!(alt_check.visual_readiness.missing_alt_text.len(), 1);
@@ -247,7 +269,8 @@ fn versioned_docs_and_visuals_archive_sweeper_seals_verifies_and_detects_tamperi
     assert_eq!(pre_docs.visual_readiness.superseded_candidates_count, 4); // 2 docs + 2 visuals
 
     // 2. Dry-run sweep MUST NOT modify workspace or create archive
-    let dry = meow_joy::visual_sweep(ws.to_str().unwrap(), None, false, false, "dry-check").unwrap();
+    let dry =
+        meow_joy::visual_sweep(ws.to_str().unwrap(), None, false, false, "dry-check").unwrap();
     assert!(dry.dry_run);
     assert_eq!(dry.candidates_found, 4);
     assert_eq!(dry.archived_count, 0);
@@ -269,7 +292,10 @@ fn versioned_docs_and_visuals_archive_sweeper_seals_verifies_and_detects_tamperi
     assert!(sweep_resp.ok, "visual.sweep failed: {:?}", sweep_resp.error);
     let res = sweep_resp.result.unwrap();
     assert_eq!(res["report"]["archivedCount"], 5);
-    let seal_id = res["report"]["seal"]["sealId"].as_str().unwrap().to_string();
+    let seal_id = res["report"]["seal"]["sealId"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // Active latest versions MUST remain untouched; superseded versions removed from active tree
     assert!(docs_dir.join("REPORT_v10.0.0.md").is_file());
@@ -280,13 +306,21 @@ fn versioned_docs_and_visuals_archive_sweeper_seals_verifies_and_detects_tamperi
     assert!(!vis_dir.join("legacy_diagram.svg").exists());
 
     // Archived copies MUST exist in the separate sealed directory and be read-only
-    let bundle_dir = ws
-        .join(".meow-joy-archive/docs-visuals")
-        .join(&seal_id);
+    let bundle_dir = ws.join(".meow-joy-archive/docs-visuals").join(&seal_id);
     let archived_doc = bundle_dir.join("files/docs/REPORT_v1.0.0.md");
     assert!(archived_doc.is_file());
-    assert!(fs::metadata(&archived_doc).unwrap().permissions().readonly());
-    assert!(fs::metadata(bundle_dir.join("SEAL.json")).unwrap().permissions().readonly());
+    assert!(
+        fs::metadata(&archived_doc)
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    assert!(
+        fs::metadata(bundle_dir.join("SEAL.json"))
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
 
     // 4. Cryptographic seal verification via protocol MUST pass cleanly
     let verify_resp = meow_joy::protocol::dispatch_request(&ProtocolRequest {

@@ -42,10 +42,7 @@ fn classify_xy(x: u8, y: u8) -> &'static str {
 /// decoding standard C escapes and 3-digit octal UTF-8 byte escapes cleanly.
 pub fn unescape_git_quoted_path(raw: &str) -> String {
     let trimmed = raw.trim();
-    let Some(inner) = trimmed
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-    else {
+    let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
         return trimmed.to_string();
     };
     let bytes = inner.as_bytes();
@@ -309,7 +306,8 @@ pub fn parse_git_config_has_remote(raw: &str) -> Option<bool> {
         }
         if let Some(inner) = t.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let lower = inner.trim().to_ascii_lowercase();
-            if lower == "include" || lower.starts_with("include ") || lower.starts_with("includeif") {
+            if lower == "include" || lower.starts_with("include ") || lower.starts_with("includeif")
+            {
                 return None;
             }
             if lower.starts_with("remote \"") {
@@ -332,7 +330,8 @@ pub fn parse_git_config_origin_url(raw: &str) -> Option<Option<String>> {
         }
         if let Some(inner) = t.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let lower = inner.trim().to_ascii_lowercase();
-            if lower == "include" || lower.starts_with("include ") || lower.starts_with("includeif") {
+            if lower == "include" || lower.starts_with("include ") || lower.starts_with("includeif")
+            {
                 return None;
             }
             in_origin = lower == "remote \"origin\"";

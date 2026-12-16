@@ -215,7 +215,11 @@ pub fn surgical_rust_target_pass(
         let mut live_hashes: HashSet<String> = HashSet::new();
         let mut pruned_hashes: HashSet<String> = HashSet::new();
         for (_key, mut versions) in groups {
-            versions.sort_by(|a, b| b.mtime_nanos.cmp(&a.mtime_nanos).then_with(|| b.path.cmp(&a.path)));
+            versions.sort_by(|a, b| {
+                b.mtime_nanos
+                    .cmp(&a.mtime_nanos)
+                    .then_with(|| b.path.cmp(&a.path))
+            });
             if let Some(newest) = versions.first() {
                 if !newest.hash.is_empty() {
                     live_hashes.insert(newest.hash.clone());

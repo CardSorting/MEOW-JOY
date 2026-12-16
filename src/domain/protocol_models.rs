@@ -59,11 +59,7 @@ impl ProtocolResponse {
         }
     }
 
-    pub fn err(
-        id: impl Into<String>,
-        code: impl Into<String>,
-        message: impl Into<String>,
-    ) -> Self {
+    pub fn err(id: impl Into<String>, code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             v: PROTOCOL_WIRE_MAJOR,
             id: id.into(),

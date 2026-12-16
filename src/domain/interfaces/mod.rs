@@ -15,7 +15,11 @@ use crate::plumbing::code_types::FileAnalysis;
 /// Port for discovering, reading, hashing, and writing workspace files.
 pub trait IWorkspaceScanner: Send + Sync {
     fn load_config(&self, root_dir: &str) -> Result<StabilityConfig, String>;
-    fn scan_workspace(&self, root_dir: &str, config: &StabilityConfig) -> Result<ScannedWorkspace, String>;
+    fn scan_workspace(
+        &self,
+        root_dir: &str,
+        config: &StabilityConfig,
+    ) -> Result<ScannedWorkspace, String>;
     fn read_file(&self, root_dir: &str, relative_path: &str) -> Result<String, String>;
     fn write_file(&self, root_dir: &str, relative_path: &str, content: &str) -> Result<(), String>;
 }
@@ -23,7 +27,11 @@ pub trait IWorkspaceScanner: Send + Sync {
 /// Port for persistent incremental analysis caching keyed by `(relative_path, blake3_hash)`.
 pub trait IAnalysisCache: Send + Sync {
     fn load(&self, root_dir: &str) -> std::collections::HashMap<String, FileAnalysis>;
-    fn save(&self, root_dir: &str, entries: &std::collections::HashMap<String, FileAnalysis>) -> Result<(), String>;
+    fn save(
+        &self,
+        root_dir: &str,
+        entries: &std::collections::HashMap<String, FileAnalysis>,
+    ) -> Result<(), String>;
 }
 
 /// Port for persisting bounded Zenith convergence loop sessions outside target repositories.
@@ -73,10 +81,16 @@ pub trait IWorkspaceHygieneSweeper: Send + Sync {
 /// Port for external architectural baseline persistence and historical comparison.
 pub trait IArchBaselineStore: Send + Sync {
     fn save_baseline(&self, baseline: &ArchitecturalBaseline) -> Result<String, String>;
-    fn load_baseline(&self, root_dir: &str, baseline_id: &str) -> Result<Option<ArchitecturalBaseline>, String>;
-    fn load_latest_baseline(&self, root_dir: &str) -> Result<Option<ArchitecturalBaseline>, String>;
+    fn load_baseline(
+        &self,
+        root_dir: &str,
+        baseline_id: &str,
+    ) -> Result<Option<ArchitecturalBaseline>, String>;
+    fn load_latest_baseline(&self, root_dir: &str)
+    -> Result<Option<ArchitecturalBaseline>, String>;
     fn list_baselines(&self, root_dir: &str) -> Result<Vec<String>, String>;
-    fn record_decision(&self, root_dir: &str, decision: &RemediationDecision) -> Result<(), String>;
+    fn record_decision(&self, root_dir: &str, decision: &RemediationDecision)
+    -> Result<(), String>;
     fn load_decisions(&self, root_dir: &str) -> Result<Vec<RemediationDecision>, String>;
 }
 

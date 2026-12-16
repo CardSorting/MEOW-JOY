@@ -41,8 +41,8 @@ impl IZenithStore for FsZenithStore {
             return Ok(Vec::new());
         }
         let mut sessions = Vec::new();
-        let entries = fs::read_dir(&self.state_root)
-            .map_err(|e| format!("Failed to read state dir: {e}"))?;
+        let entries =
+            fs::read_dir(&self.state_root).map_err(|e| format!("Failed to read state dir: {e}"))?;
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("json") {

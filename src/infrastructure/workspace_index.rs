@@ -8,8 +8,8 @@ use crate::infrastructure::workspace_fs::{
 };
 use crate::plumbing::hash_utils::lock_unpoison;
 use crate::plumbing::traversal_guard::{
-    is_ignored_workspace_dir, is_likely_binary_extension, is_mtime_racy_at,
-    matches_gitignore_dir_with_negations, parse_gitignore_dir_rules, TraversalBudget,
+    TraversalBudget, is_ignored_workspace_dir, is_likely_binary_extension, is_mtime_racy_at,
+    matches_gitignore_dir_with_negations, parse_gitignore_dir_rules,
 };
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -253,8 +253,12 @@ where
         dir_stamps.push((gm, mtime));
     }
 
-    let root_rules =
-        merge_dir_gitignore(&canon_root, "", &ScopedGitignoreRules::default(), &mut dir_stamps);
+    let root_rules = merge_dir_gitignore(
+        &canon_root,
+        "",
+        &ScopedGitignoreRules::default(),
+        &mut dir_stamps,
+    );
     let mut budget = TraversalBudget::new(30_000, 0, 0);
     let mut stack: Vec<(PathBuf, String, usize, ScopedGitignoreRules)> =
         vec![(canon_root.clone(), String::new(), 0, root_rules)];
@@ -466,8 +470,8 @@ pub fn read_text_cached_bounded(
     searchable_only: bool,
 ) -> Result<(Arc<String>, bool), String> {
     let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let meta = fs::metadata(&canon)
-        .map_err(|e| format!("Failed to stat '{}': {e}", path.display()))?;
+    let meta =
+        fs::metadata(&canon).map_err(|e| format!("Failed to stat '{}': {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("'{}' is not a regular file", path.display()));
     }

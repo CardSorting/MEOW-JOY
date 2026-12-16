@@ -63,6 +63,8 @@ pub struct ExtractedTestCase {
     pub assertion_signatures: Vec<String>,
     pub subject_tokens: Vec<String>,
     pub normalized_body_hash: Option<String>,
+    #[serde(default)]
+    pub literal_fingerprint: String,
     pub flakiness_signals: Vec<String>,
     pub spawns_subprocess: bool,
     pub mock_count: usize,
@@ -73,15 +75,30 @@ pub fn is_sweepable_test_file(relative_path: &str, ext: &str, content: &str) -> 
     if is_test_file_path(relative_path) {
         return matches!(
             ext,
-            ".rs" | ".ts" | ".tsx" | ".mts" | ".cts" | ".js" | ".jsx" | ".mjs" | ".cjs" | ".py" | ".go" | ".sh"
+            ".rs"
+                | ".ts"
+                | ".tsx"
+                | ".mts"
+                | ".cts"
+                | ".js"
+                | ".jsx"
+                | ".mjs"
+                | ".cjs"
+                | ".py"
+                | ".go"
+                | ".sh"
         );
     }
     if ext == ".rs" && (content.contains("#[test]") || content.contains("#[tokio::test]")) {
         return true;
     }
     if ext == ".sh"
-        && (relative_path.contains("dogfood") || relative_path.contains("validate") || relative_path.contains("test"))
-        && (content.contains("cargo test") || content.contains("pytest") || content.contains("assert"))
+        && (relative_path.contains("dogfood")
+            || relative_path.contains("validate")
+            || relative_path.contains("test"))
+        && (content.contains("cargo test")
+            || content.contains("pytest")
+            || content.contains("assert"))
     {
         return true;
     }
@@ -120,7 +137,11 @@ fn line_byte_offsets(content: &str) -> Vec<(usize, usize)> {
     out
 }
 
-fn extract_rust_tests(relative_path: &str, content: &str, file_hash: &str) -> Vec<ExtractedTestCase> {
+fn extract_rust_tests(
+    relative_path: &str,
+    content: &str,
+    file_hash: &str,
+) -> Vec<ExtractedTestCase> {
     let lines: Vec<&str> = content.lines().collect();
     let offsets = line_byte_offsets(content);
     let mut results = Vec::new();
@@ -162,7 +183,11 @@ fn extract_rust_tests(relative_path: &str, content: &str, file_hash: &str) -> Ve
             if t.contains("should_panic") {
                 should_panic = true;
             }
-            if t.starts_with("fn ") || t.starts_with("async fn ") || t.starts_with("pub fn ") || t.starts_with("pub async fn ") {
+            if t.starts_with("fn ")
+                || t.starts_with("async fn ")
+                || t.starts_with("pub fn ")
+                || t.starts_with("pub async fn ")
+            {
                 break;
             }
             if !t.is_empty() && !t.starts_with("#[") && !t.starts_with("//") {
@@ -277,7 +302,11 @@ fn extract_js_ts_tests(
     results
 }
 
-fn extract_python_tests(relative_path: &str, content: &str, file_hash: &str) -> Vec<ExtractedTestCase> {
+fn extract_python_tests(
+    relative_path: &str,
+    content: &str,
+    file_hash: &str,
+) -> Vec<ExtractedTestCase> {
     let lines: Vec<&str> = content.lines().collect();
     let offsets = line_byte_offsets(content);
     let framework = if content.contains("unittest") {
@@ -297,7 +326,11 @@ fn extract_python_tests(relative_path: &str, content: &str, file_hash: &str) -> 
             .or_else(|| trimmed.strip_prefix("async def "))
             .and_then(|rest| {
                 let n = take_ident(rest);
-                if n.starts_with("test_") { Some(n.to_string()) } else { None }
+                if n.starts_with("test_") {
+                    Some(n.to_string())
+                } else {
+                    None
+                }
             });
         let Some(name) = fn_name else {
             i += 1;
@@ -433,6 +466,7 @@ fn build_test_case(
         spawns_subprocess,
     );
     let normalized_body_hash = compute_normalized_clone_hash(body, 18).map(|(_, h)| h);
+    let literal_fingerprint = compute_literal_fingerprint(body);
 
     ExtractedTestCase {
         test_id,
@@ -451,6 +485,7 @@ fn build_test_case(
         assertion_signatures,
         subject_tokens,
         normalized_body_hash,
+        literal_fingerprint,
         flakiness_signals,
         spawns_subprocess,
         mock_count,
@@ -583,7 +618,13 @@ fn extract_semantic_tokens_from_line(line: &str) -> Vec<String> {
             && (word.contains('_') || word.chars().any(|c| c.is_ascii_uppercase()))
             && !matches!(
                 word,
-                "assert_eq" | "assert_ne" | "TempDir" | "String" | "Option" | "Result" | "AuditOptions"
+                "assert_eq"
+                    | "assert_ne"
+                    | "TempDir"
+                    | "String"
+                    | "Option"
+                    | "Result"
+                    | "AuditOptions"
             )
         {
             out.push(word.to_ascii_lowercase());
@@ -631,7 +672,8 @@ fn detect_flakiness_signals(body: &str) -> Vec<String> {
         if (t.contains("\"/tmp/") || t.contains("'/tmp/")) && !t.contains("mktemp") {
             signals.insert("SHARED_TMP_PATH".to_string());
         }
-        if t.contains("Math.random(") || t.contains("rand::random") || t.contains("random.random(") {
+        if t.contains("Math.random(") || t.contains("rand::random") || t.contains("random.random(")
+        {
             signals.insert("UNSEEDED_RANDOM".to_string());
         }
         if t.contains("SystemTime::now") || t.contains("Date.now(") || t.contains("datetime.now(") {
@@ -651,11 +693,19 @@ fn detects_subprocess(body: &str, full_file: &str, language: &str) -> bool {
         || body.contains("execSync(")
         || body.contains("spawnSync(")
         || body.contains("subprocess.run(")
-        || (full_file.contains("CARGO_BIN_EXE_") && (body.contains(".output()") || body.contains(".status()")))
+        || (full_file.contains("CARGO_BIN_EXE_")
+            && (body.contains(".output()") || body.contains(".status()")))
 }
 
 fn count_mocks(body: &str) -> usize {
-    let needles = ["vi.mock(", "jest.mock(", "vi.spyOn(", "jest.spyOn(", "unittest.mock", "MagicMock("];
+    let needles = [
+        "vi.mock(",
+        "jest.mock(",
+        "vi.spyOn(",
+        "jest.spyOn(",
+        "unittest.mock",
+        "MagicMock(",
+    ];
     body.lines()
         .filter(|l| needles.iter().any(|n| l.contains(n)))
         .count()
@@ -664,7 +714,9 @@ fn count_mocks(body: &str) -> usize {
 fn detect_js_framework(content: &str) -> &'static str {
     if content.contains("from \"vitest\"") || content.contains("from 'vitest'") {
         "vitest"
-    } else if content.contains("from \"@playwright/test\"") || content.contains("from '@playwright/test'") {
+    } else if content.contains("from \"@playwright/test\"")
+        || content.contains("from '@playwright/test'")
+    {
         "playwright"
     } else if content.contains("node:test") {
         "node:test"
@@ -695,7 +747,11 @@ fn extract_after_keyword(line: &str, kw: &str) -> Option<String> {
     let pos = line.find(kw)?;
     let rest = &line[pos + kw.len()..];
     let name = take_ident(rest);
-    if name.is_empty() { None } else { Some(name.to_string()) }
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
 }
 
 fn take_ident(s: &str) -> &str {
@@ -740,4 +796,75 @@ fn find_brace_block_end(lines: &[&str], start_idx: usize) -> usize {
         }
     }
     lines.len().saturating_sub(1)
+}
+
+fn scan_quoted_literal(body: &str, start_quote_idx: usize) -> (Option<String>, usize) {
+    let bytes = body.as_bytes();
+    let quote = bytes[start_quote_idx];
+    let mut i = start_quote_idx + 1;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == quote {
+            break;
+        }
+        i += 1;
+    }
+    let lit = body.get(start_quote_idx + 1..i).map(|s| format!("s:{s}"));
+    (lit, i + 1)
+}
+
+fn scan_numeric_literal(body: &str, start_idx: usize) -> (Option<String>, usize) {
+    let bytes = body.as_bytes();
+    let mut i = start_idx + 1;
+    while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
+    {
+        i += 1;
+    }
+    let lit = body.get(start_idx..i).map(|n| format!("n:{n}"));
+    (lit, i)
+}
+
+/// Computes a deterministic BLAKE3 fingerprint of all quoted string literals and
+/// standalone numeric literals in a test body so structurally identical tests with
+/// distinct fixture paths, payloads, or expected constants are never auto-deleted.
+pub fn compute_literal_fingerprint(body: &str) -> String {
+    let mut literals = BTreeSet::new();
+    let bytes = body.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+
+    while i < len {
+        let b = bytes[i];
+        if (b == b'/' && i + 1 < len && bytes[i + 1] == b'/') || b == b'#' {
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'"' || b == b'\'' || b == b'`' {
+            let (lit, next) = scan_quoted_literal(body, i);
+            if let Some(v) = lit {
+                literals.insert(v);
+            }
+            i = next;
+            continue;
+        }
+        let prev_ident = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if b.is_ascii_digit() && !prev_ident {
+            let (lit, next) = scan_numeric_literal(body, i);
+            if let Some(v) = lit {
+                literals.insert(v);
+            }
+            i = next;
+            continue;
+        }
+        i += 1;
+    }
+
+    let joined: String = literals.into_iter().collect::<Vec<_>>().join("\x1f");
+    blake3_hex(joined.as_bytes())
 }

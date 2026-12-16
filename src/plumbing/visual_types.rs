@@ -41,7 +41,11 @@ impl SemVersion {
         if parts.next().is_some() {
             return None;
         }
-        Some(Self { major, minor, patch })
+        Some(Self {
+            major,
+            minor,
+            patch,
+        })
     }
 
     pub fn format_tag(&self) -> String {
@@ -83,10 +87,7 @@ pub fn split_versioned_filename(filename: &str) -> Option<(String, SemVersion, S
     {
         let base = &stem[..sep_idx];
         let tail = &stem[sep_idx + 1..];
-        if !base.is_empty()
-            && (tail.starts_with('v') || tail.starts_with('V'))
-            && tail.len() >= 2
-        {
+        if !base.is_empty() && (tail.starts_with('v') || tail.starts_with('V')) && tail.len() >= 2 {
             if let Some(ver) = SemVersion::parse(tail) {
                 return Some((base.to_string(), ver, ext));
             }
@@ -265,10 +266,7 @@ pub enum VisualPlateKind {
         pipeline_steps: Vec<String>,
     },
     #[serde(rename_all = "camelCase")]
-    BeforeAfter {
-        before: LanePanel,
-        after: LanePanel,
-    },
+    BeforeAfter { before: LanePanel, after: LanePanel },
     #[serde(rename_all = "camelCase")]
     DecisionGate {
         baseline_bug_steps: Vec<String>,
@@ -360,7 +358,12 @@ fn mermaid_decision_gate(
     slow_path_steps: &[String],
 ) {
     out.push_str("flowchart LR\n");
-    let _ = writeln!(out, "  E[\"{}\"] --> G{{\"{}\"}}", mq(entry_label), mq(gate_label));
+    let _ = writeln!(
+        out,
+        "  E[\"{}\"] --> G{{\"{}\"}}",
+        mq(entry_label),
+        mq(gate_label)
+    );
     let _ = writeln!(
         out,
         "  G -->|\"{}\"| F[\"{}\"]",
@@ -397,8 +400,13 @@ fn mermaid_scoreboard(out: &mut String, rows: &[ScoreboardRow]) {
 pub fn render_mermaid_fallback(spec: &VisualPlateSpec) -> String {
     let mut out = String::from("```mermaid\n");
     match &spec.kind {
-        VisualPlateKind::Arena { cards, pipeline_steps } => mermaid_arena(&mut out, cards, pipeline_steps),
-        VisualPlateKind::BeforeAfter { before, after } => mermaid_before_after(&mut out, before, after),
+        VisualPlateKind::Arena {
+            cards,
+            pipeline_steps,
+        } => mermaid_arena(&mut out, cards, pipeline_steps),
+        VisualPlateKind::BeforeAfter { before, after } => {
+            mermaid_before_after(&mut out, before, after)
+        }
         VisualPlateKind::DecisionGate {
             entry_label,
             gate_label,

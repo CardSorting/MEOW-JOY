@@ -15,11 +15,56 @@ pub fn blake3_hex(bytes: &[u8]) -> String {
 /// `(token_count, blake3_hex_prefix_16)` if the body has at least `min_tokens` meaningful tokens.
 pub fn compute_normalized_clone_hash(body: &str, min_tokens: usize) -> Option<(usize, String)> {
     const KEYWORDS: &[&str] = &[
-        "if", "else", "for", "while", "do", "switch", "case", "default", "return", "throw", "try",
-        "catch", "finally", "const", "let", "var", "function", "async", "await", "new", "class",
-        "extends", "super", "this", "typeof", "instanceof", "in", "of", "break", "continue", "fn",
-        "match", "loop", "pub", "mut", "struct", "enum", "impl", "def", "elif", "except", "pass",
-        "true", "false", "null", "undefined", "None", "Some", "Ok", "Err",
+        "if",
+        "else",
+        "for",
+        "while",
+        "do",
+        "switch",
+        "case",
+        "default",
+        "return",
+        "throw",
+        "try",
+        "catch",
+        "finally",
+        "const",
+        "let",
+        "var",
+        "function",
+        "async",
+        "await",
+        "new",
+        "class",
+        "extends",
+        "super",
+        "this",
+        "typeof",
+        "instanceof",
+        "in",
+        "of",
+        "break",
+        "continue",
+        "fn",
+        "match",
+        "loop",
+        "pub",
+        "mut",
+        "struct",
+        "enum",
+        "impl",
+        "def",
+        "elif",
+        "except",
+        "pass",
+        "true",
+        "false",
+        "null",
+        "undefined",
+        "None",
+        "Some",
+        "Ok",
+        "Err",
     ];
     let kw_set: HashSet<&str> = KEYWORDS.iter().copied().collect();
     let bytes = body.as_bytes();
@@ -70,7 +115,9 @@ pub fn compute_normalized_clone_hash(body: &str, min_tokens: usize) -> Option<(u
         }
         // Numbers -> $N
         if b.is_ascii_digit() {
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_') {
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
+            {
                 i += 1;
             }
             normalized.push_str("$N ");
@@ -80,7 +127,9 @@ pub fn compute_normalized_clone_hash(body: &str, min_tokens: usize) -> Option<(u
         // Identifiers / keywords
         if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
             let start = i;
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$') {
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
+            {
                 i += 1;
             }
             let ident = &body[start..i];
@@ -218,7 +267,15 @@ fn is_probable_commented_code(body: &str) -> bool {
         return true;
     }
     let prose_starters = [
-        "Note:", "NOTE:", "TODO:", "FIXME:", "HACK:", "XXX:", "See ", "Example:", "Warning:",
+        "Note:",
+        "NOTE:",
+        "TODO:",
+        "FIXME:",
+        "HACK:",
+        "XXX:",
+        "See ",
+        "Example:",
+        "Warning:",
         "Important:",
     ];
     if prose_starters.iter().any(|p| body.starts_with(p)) {
@@ -256,7 +313,8 @@ pub fn detect_unreachable_branches_and_tails(content: &str) -> Vec<LegacySedimen
                 kind: "UNREACHABLE_BRANCH".to_string(),
                 name: format!("dead_branch_L{line_no}"),
                 line: line_no,
-                detail: "Statically unreachable `if (false)` / `while (false)` dead branch".to_string(),
+                detail: "Statically unreachable `if (false)` / `while (false)` dead branch"
+                    .to_string(),
             });
         }
 
@@ -287,12 +345,13 @@ pub fn detect_unreachable_branches_and_tails(content: &str) -> Vec<LegacySedimen
                 .unwrap_or(false);
 
             if !prev_braceless {
-                if let Some((next_offset, next_line)) = lines[idx + 1..]
-                    .iter()
-                    .enumerate()
-                    .find(|(_, l)| {
+                if let Some((next_offset, next_line)) =
+                    lines[idx + 1..].iter().enumerate().find(|(_, l)| {
                         let t = l.trim();
-                        !t.is_empty() && !t.starts_with("//") && !t.starts_with("/*") && !t.starts_with('*')
+                        !t.is_empty()
+                            && !t.starts_with("//")
+                            && !t.starts_with("/*")
+                            && !t.starts_with('*')
                     })
                 {
                     let nt = next_line.trim();
@@ -364,7 +423,11 @@ pub fn heal_unused_imports_in_source(
             .insert(item.local_name.as_str());
     }
 
-    let eol = if source.contains("\r\n") { "\r\n" } else { "\n" };
+    let eol = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let lines: Vec<&str> = source.lines().collect();
     let had_trailing_newline = source.ends_with('\n');
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
@@ -580,9 +643,15 @@ fn prune_import_statement(stmt: &str, unused: &HashSet<&str>) -> Option<(String,
         let rebuilt = match (keep_default, kept_named.is_empty()) {
             (None, true) => String::new(),
             (Some(def), true) => format!("{indent}import {type_kw}{def}{tail}"),
-            (None, false) => format!("{indent}import {type_kw}{{ {} }}{tail}", kept_named.join(", ")),
+            (None, false) => format!(
+                "{indent}import {type_kw}{{ {} }}{tail}",
+                kept_named.join(", ")
+            ),
             (Some(def), false) => {
-                format!("{indent}import {type_kw}{def}, {{ {} }}{tail}", kept_named.join(", "))
+                format!(
+                    "{indent}import {type_kw}{def}, {{ {} }}{tail}",
+                    kept_named.join(", ")
+                )
             }
         };
         return Some((rebuilt, pruned));

@@ -45,7 +45,9 @@ pub fn extract_polyglot_arch_facts(
         facts.uncertainties.push(UncertaintySignal {
             line: 1,
             kind: UncertaintyKind::ParseFallback,
-            detail: "Primary AST parser failed or panicked; degraded to polyglot heuristic extractor".to_string(),
+            detail:
+                "Primary AST parser failed or panicked; degraded to polyglot heuristic extractor"
+                    .to_string(),
         });
     }
 
@@ -124,44 +126,70 @@ fn extract_rust_arch(content: &str, facts: &mut FileArchFacts) {
             facts.uncertainties.push(UncertaintySignal {
                 line: line_no,
                 kind: UncertaintyKind::DynamicDispatch,
-                detail: "Trait object dynamic dispatch (`dyn`) obscures concrete call targets".to_string(),
+                detail: "Trait object dynamic dispatch (`dyn`) obscures concrete call targets"
+                    .to_string(),
             });
         } else if clean_t.starts_with("macro_rules!") {
             facts.uncertainties.push(UncertaintySignal {
                 line: line_no,
                 kind: UncertaintyKind::MacroOrCodegen,
-                detail: "Declarative macro may generate functions or dependencies at compile time".to_string(),
+                detail: "Declarative macro may generate functions or dependencies at compile time"
+                    .to_string(),
             });
         } else if trimmed.contains("extern \"C\"") {
             facts.uncertainties.push(UncertaintySignal {
                 line: line_no,
                 kind: UncertaintyKind::ExternalConfigDriven,
-                detail: "FFI `extern \"C\"` boundary crosses static workspace visibility".to_string(),
+                detail: "FFI `extern \"C\"` boundary crosses static workspace visibility"
+                    .to_string(),
             });
         }
 
         // Static mutable / global state
         if brace_depth == 0
-            && (clean_t.starts_with("static ") || clean_t.starts_with("pub static ") || clean_t.starts_with("static mut "))
+            && (clean_t.starts_with("static ")
+                || clean_t.starts_with("pub static ")
+                || clean_t.starts_with("static mut "))
         {
-            let name = extract_ident_after_kw(clean_t, &["pub static mut ", "static mut ", "pub static ", "static "]);
+            let name = extract_ident_after_kw(
+                clean_t,
+                &["pub static mut ", "static mut ", "pub static ", "static "],
+            );
             if !name.is_empty() {
-                let kind = if name.to_ascii_lowercase().split('_').any(|w| w == "cache" || w == "caches") {
+                let kind = if name
+                    .to_ascii_lowercase()
+                    .split('_')
+                    .any(|w| w == "cache" || w == "caches")
+                {
                     StateKind::Cache
-                } else if clean_t.contains("mut ") || clean_t.contains("Mutex") || clean_t.contains("OnceLock") || clean_t.contains("LazyLock") {
+                } else if clean_t.contains("mut ")
+                    || clean_t.contains("Mutex")
+                    || clean_t.contains("OnceLock")
+                    || clean_t.contains("LazyLock")
+                {
                     StateKind::GlobalMutable
                 } else {
                     StateKind::StaticCollection
                 };
+                let (is_unbounded, has_eviction) =
+                    crate::plumbing::arch_extract_helpers::rust_static_is_unbounded(
+                        clean_t, name, content,
+                    );
                 facts.states.push(StateRecord {
                     name: name.to_string(),
                     owner_type: None,
                     line: line_no,
                     kind,
-                    is_mutable: clean_t.contains("mut ") || clean_t.contains("Mutex") || clean_t.contains("Atomic"),
-                    is_unbounded: clean_t.contains("HashMap") || clean_t.contains("Vec<"),
-                    has_eviction_or_cleanup: content.contains(".clear(") || content.contains(".remove("),
-                    has_sync_primitive: clean_t.contains("Mutex") || clean_t.contains("RwLock") || clean_t.contains("Atomic") || clean_t.contains("OnceLock") || clean_t.contains("LazyLock"),
+                    is_mutable: clean_t.contains("mut ")
+                        || clean_t.contains("Mutex")
+                        || clean_t.contains("Atomic"),
+                    is_unbounded,
+                    has_eviction_or_cleanup: has_eviction,
+                    has_sync_primitive: clean_t.contains("Mutex")
+                        || clean_t.contains("RwLock")
+                        || clean_t.contains("Atomic")
+                        || clean_t.contains("OnceLock")
+                        || clean_t.contains("LazyLock"),
                     detail: format!("Rust static `{name}`"),
                 });
             }
@@ -178,14 +206,28 @@ fn extract_rust_arch(content: &str, facts: &mut FileArchFacts) {
                 let ft = fline.trim();
                 if offset > 0 && ft.contains(':') && !ft.starts_with("//") && !ft.starts_with('#') {
                     if let Some((fname, fty)) = ft.split_once(':') {
-                        let clean_name = fname.trim_start_matches("pub ").trim_start_matches("pub(crate) ").trim().to_string();
+                        let clean_name = fname
+                            .trim_start_matches("pub ")
+                            .trim_start_matches("pub(crate) ")
+                            .trim()
+                            .to_string();
                         if !clean_name.is_empty() && !clean_name.contains('(') {
                             fields.push(clean_name.clone());
                             let ty_clean = fty.trim().trim_end_matches(',').to_string();
-                            if ty_clean.contains("Mutex") || ty_clean.contains("RefCell") || ty_clean.contains("Atomic") || ty_clean.contains("HashMap") {
+                            if ty_clean.contains("Mutex")
+                                || ty_clean.contains("RefCell")
+                                || ty_clean.contains("Atomic")
+                                || ty_clean.contains("HashMap")
+                            {
                                 mutable_fields.push(clean_name.clone());
                             }
-                            if let Some(sr) = classify_rust_field_state(&clean_name, &name, i + offset + 1, &ty_clean, content) {
+                            if let Some(sr) = classify_rust_field_state(
+                                &clean_name,
+                                &name,
+                                i + offset + 1,
+                                &ty_clean,
+                                content,
+                            ) {
                                 facts.states.push(sr);
                             }
                             if ty_clean.chars().any(|c| c.is_ascii_uppercase()) {
@@ -236,7 +278,9 @@ fn extract_rust_arch(content: &str, facts: &mut FileArchFacts) {
         }
 
         // Function / method declarations
-        if let Some((parsed_vis, is_async, fn_name, param_str)) = parse_rust_fn_header(trimmed, &lines, i) {
+        if let Some((parsed_vis, is_async, fn_name, param_str)) =
+            parse_rust_fn_header(trimmed, &lines, i)
+        {
             let end_line = find_brace_block_end(&lines, i);
             let body = lines[i..=end_line].join("\n");
             let owner = if brace_depth > impl_start_depth {
@@ -249,7 +293,10 @@ fn extract_rust_arch(content: &str, facts: &mut FileArchFacts) {
             } else {
                 parsed_vis
             };
-            let is_method = owner.is_some() && (param_str.contains("self") || param_str.contains("&self") || param_str.contains("&mut self"));
+            let is_method = owner.is_some()
+                && (param_str.contains("self")
+                    || param_str.contains("&self")
+                    || param_str.contains("&mut self"));
             let is_ctor = owner.is_some() && (fn_name == "new" || fn_name.starts_with("with_"));
             let param_count = count_param_list(param_str);
             let fn_rec = analyze_rust_fn_body(
@@ -328,14 +375,23 @@ fn extract_python_arch(content: &str, facts: &mut FileArchFacts) {
                 current_class = None;
             }
         }
-        if trimmed.contains("getattr(") || trimmed.contains("importlib") || trimmed.contains("eval(") || trimmed.contains("exec(") {
+        if trimmed.contains("getattr(")
+            || trimmed.contains("importlib")
+            || trimmed.contains("eval(")
+            || trimmed.contains("exec(")
+        {
             facts.uncertainties.push(UncertaintySignal {
                 line: line_no,
                 kind: UncertaintyKind::Reflection,
-                detail: "Dynamic Python reflection/import/eval reduces static call visibility".to_string(),
+                detail: "Dynamic Python reflection/import/eval reduces static call visibility"
+                    .to_string(),
             });
         }
-        if indent == 0 && trimmed.contains('=') && !trimmed.starts_with("def ") && !trimmed.starts_with("class ") {
+        if indent == 0
+            && trimmed.contains('=')
+            && !trimmed.starts_with("def ")
+            && !trimmed.starts_with("class ")
+        {
             if let Some(sr) = classify_python_state_record(trimmed, line_no, content) {
                 facts.states.push(sr);
             }
@@ -344,7 +400,11 @@ fn extract_python_arch(content: &str, facts: &mut FileArchFacts) {
             let name = extract_ident(rest).to_string();
             if !name.is_empty() {
                 let end_line = find_indent_block_end(&lines, i, indent);
-                let vis = if name.starts_with('_') { VisibilityKind::Private } else { VisibilityKind::Public };
+                let vis = if name.starts_with('_') {
+                    VisibilityKind::Private
+                } else {
+                    VisibilityKind::Public
+                };
                 let idx = facts.types.len();
                 type_index.insert(name.clone(), idx);
                 facts.types.push(ExtractedType {
@@ -358,7 +418,10 @@ fn extract_python_arch(content: &str, facts: &mut FileArchFacts) {
                 });
                 current_class = Some((name, indent));
             }
-        } else if let Some(rest) = trimmed.strip_prefix("def ").or_else(|| trimmed.strip_prefix("async def ")) {
+        } else if let Some(rest) = trimmed
+            .strip_prefix("def ")
+            .or_else(|| trimmed.strip_prefix("async def "))
+        {
             let is_async = trimmed.starts_with("async ");
             let name = extract_ident(rest).to_string();
             if !name.is_empty() {
@@ -371,7 +434,10 @@ fn extract_python_arch(content: &str, facts: &mut FileArchFacts) {
                     VisibilityKind::Public
                 };
                 let is_ctor = name == "__init__";
-                let params = rest.find('(').and_then(|s| rest.find(')').map(|e| &rest[s + 1..e])).unwrap_or("");
+                let params = rest
+                    .find('(')
+                    .and_then(|s| rest.find(')').map(|e| &rest[s + 1..e]))
+                    .unwrap_or("");
                 let fn_rec = analyze_generic_fn_body(
                     name.clone(),
                     owner.clone(),
@@ -429,7 +495,11 @@ fn extract_go_arch(content: &str, facts: &mut FileArchFacts) {
             let name = extract_ident(rest).to_string();
             if !name.is_empty() {
                 let end_line = find_brace_block_end(&lines, i);
-                let kind = if trimmed.contains("interface") { TypeKind::Interface } else { TypeKind::Struct };
+                let kind = if trimmed.contains("interface") {
+                    TypeKind::Interface
+                } else {
+                    TypeKind::Struct
+                };
                 let vis = if name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
                     VisibilityKind::Public
                 } else {
@@ -440,7 +510,13 @@ fn extract_go_arch(content: &str, facts: &mut FileArchFacts) {
                         let ft = fline.trim();
                         let mut parts = ft.split_whitespace();
                         if let (Some(fnm), Some(fty)) = (parts.next(), parts.next()) {
-                            if let Some(sr) = classify_go_state_record(fnm, Some(name.clone()), i + off + 1, fty, content) {
+                            if let Some(sr) = classify_go_state_record(
+                                fnm,
+                                Some(name.clone()),
+                                i + off + 1,
+                                fty,
+                                content,
+                            ) {
                                 facts.states.push(sr);
                             }
                         }
@@ -521,14 +597,24 @@ fn extract_brace_lang_arch(content: &str, _language: &str, facts: &mut FileArchF
     while i < lines.len() {
         let trimmed = lines[i].trim();
         let line_no = i + 1;
-        for kw in ["export class ", "class ", "public class ", "struct ", "interface "] {
+        for kw in [
+            "export class ",
+            "class ",
+            "public class ",
+            "struct ",
+            "interface ",
+        ] {
             if let Some(rest) = trimmed.strip_prefix(kw) {
                 let name = extract_ident(rest).to_string();
                 if !name.is_empty() {
                     let end_line = find_brace_block_end(&lines, i);
                     facts.types.push(ExtractedType {
                         name,
-                        kind: if kw.contains("interface") { TypeKind::Interface } else { TypeKind::Class },
+                        kind: if kw.contains("interface") {
+                            TypeKind::Interface
+                        } else {
+                            TypeKind::Class
+                        },
                         visibility: VisibilityKind::Public,
                         start_line: line_no,
                         end_line: end_line + 1,
@@ -539,7 +625,12 @@ fn extract_brace_lang_arch(content: &str, _language: &str, facts: &mut FileArchF
                 }
             }
         }
-        for kw in ["export async function ", "export function ", "async function ", "function "] {
+        for kw in [
+            "export async function ",
+            "export function ",
+            "async function ",
+            "function ",
+        ] {
             if let Some(rest) = trimmed.strip_prefix(kw) {
                 let name = extract_ident(rest).to_string();
                 if !name.is_empty() {
@@ -548,7 +639,11 @@ fn extract_brace_lang_arch(content: &str, _language: &str, facts: &mut FileArchF
                     let fn_rec = analyze_generic_fn_body(
                         name,
                         None,
-                        if kw.starts_with("export") { VisibilityKind::Public } else { VisibilityKind::Private },
+                        if kw.starts_with("export") {
+                            VisibilityKind::Public
+                        } else {
+                            VisibilityKind::Private
+                        },
                         kw.contains("async"),
                         false,
                         false,
@@ -595,11 +690,21 @@ fn parse_rust_type_decl(trimmed: &str) -> Option<(TypeKind, VisibilityKind, Stri
 fn parse_rust_impl_header(trimmed: &str) -> (Option<String>, String) {
     let after = trimmed.trim_start_matches("impl").trim();
     let without_generics = if after.starts_with('<') {
-        after.find('>').map(|p| after[p + 1..].trim()).unwrap_or(after)
+        after
+            .find('>')
+            .map(|p| after[p + 1..].trim())
+            .unwrap_or(after)
     } else {
         after
     };
-    let head = without_generics.split('{').next().unwrap_or(without_generics).split(" where ").next().unwrap_or(without_generics).trim();
+    let head = without_generics
+        .split('{')
+        .next()
+        .unwrap_or(without_generics)
+        .split(" where ")
+        .next()
+        .unwrap_or(without_generics)
+        .trim();
     if let Some((tr, ty)) = head.split_once(" for ") {
         let tr_name = extract_ident(tr.trim()).to_string();
         let ty_name = extract_ident(ty.trim()).to_string();
@@ -667,9 +772,26 @@ fn classify_rust_field_state(
     if ty_trim.starts_with('&')
         || matches!(
             ty_trim,
-            "bool" | "usize" | "u8" | "u16" | "u32" | "u64" | "u128" | "i8" | "i16" | "i32" | "i64"
-                | "i128" | "f32" | "f64" | "String" | "PathBuf" | "Option<PathBuf>"
-                | "Option<String>" | "Option<usize>" | "Option<u64>"
+            "bool"
+                | "usize"
+                | "u8"
+                | "u16"
+                | "u32"
+                | "u64"
+                | "u128"
+                | "i8"
+                | "i16"
+                | "i32"
+                | "i64"
+                | "i128"
+                | "f32"
+                | "f64"
+                | "String"
+                | "PathBuf"
+                | "Option<PathBuf>"
+                | "Option<String>"
+                | "Option<usize>"
+                | "Option<u64>"
         )
     {
         return None;
@@ -703,10 +825,23 @@ fn classify_rust_field_state(
     let is_registry_name = matches!(last_tok, "registry" | "registries")
         || (is_map_or_set && tokens.iter().any(|&w| w == "registry" || w == "registries"));
     let is_store_name = matches!(last_tok, "store" | "stores" | "ledger")
-        || (is_map_or_set && tokens.iter().any(|&w| w == "store" || w == "stores" || w == "ledger"));
+        || (is_map_or_set
+            && tokens
+                .iter()
+                .any(|&w| w == "store" || w == "stores" || w == "ledger"));
     let is_state_vec_name = matches!(
         last_tok,
-        "cache" | "caches" | "registry" | "registries" | "store" | "stores" | "ledger" | "buffer" | "queue" | "pool" | "state"
+        "cache"
+            | "caches"
+            | "registry"
+            | "registries"
+            | "store"
+            | "stores"
+            | "ledger"
+            | "buffer"
+            | "queue"
+            | "pool"
+            | "state"
     );
 
     if is_vec && !is_map_or_set && !has_interior_mut && !is_state_vec_name {
@@ -729,6 +864,9 @@ fn classify_rust_field_state(
         || whole_file.contains(".clear(")
         || whole_file.contains(".retain(")
         || whole_file.contains(".truncate(")
+        || whole_file.contains(".pop_front(")
+        || whole_file.contains(".pop_back(")
+        || whole_file.contains(".drain(")
         || whole_file.contains("evict");
     Some(StateRecord {
         name: field_name.to_string(),
@@ -777,17 +915,26 @@ fn find_indent_block_end(lines: &[&str], start: usize, base_indent: usize) -> us
 
 fn count_param_list(s: &str) -> usize {
     let t = s.trim();
-    if t.is_empty() { 0 } else { t.split(',').filter(|p| !p.trim().is_empty()).count() }
+    if t.is_empty() {
+        0
+    } else {
+        t.split(',').filter(|p| !p.trim().is_empty()).count()
+    }
 }
 
 fn extract_ident(s: &str) -> &str {
-    let end = s.bytes().take_while(|&b| b.is_ascii_alphanumeric() || b == b'_').count();
+    let end = s
+        .bytes()
+        .take_while(|&b| b.is_ascii_alphanumeric() || b == b'_')
+        .count();
     &s[..end]
 }
 
 fn extract_ident_after_kw<'a>(s: &'a str, kws: &[&str]) -> &'a str {
     for kw in kws {
-        if let Some(rest) = s.strip_prefix(kw) { return extract_ident(rest.trim()); }
+        if let Some(rest) = s.strip_prefix(kw) {
+            return extract_ident(rest.trim());
+        }
     }
     ""
 }

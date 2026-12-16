@@ -5,7 +5,9 @@
 
 use crate::domain::interfaces::ISkillDeployer;
 use crate::domain::trust_models::SkillDeployReport;
-use crate::infrastructure::workspace_fs::{atomic_write_file_raw, canonicalize_best_effort_checked};
+use crate::infrastructure::workspace_fs::{
+    atomic_write_file_raw, canonicalize_best_effort_checked,
+};
 use crate::plumbing::bundled_skills::{get_bundled_skill, list_bundled_skills};
 use std::fs;
 use std::path::{Component, Path};
@@ -25,7 +27,10 @@ fn validate_safe_rel(rel: &str) -> Result<(), String> {
         return Err(format!("Refusing absolute deploy path `{rel}`"));
     }
     for c in p.components() {
-        if matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
+        if matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        ) {
             return Err(format!("Refusing path traversal in deploy path `{rel}`"));
         }
     }
@@ -79,18 +84,34 @@ fn deploy_single_skill(
 ) -> Result<String, String> {
     let doc = get_bundled_skill(name, true).ok_or_else(|| {
         format!(
-            "Unknown bundled skill `{name}` (available: trust-integrity, visual-docs, dogfood-qa, all)"
+            "Unknown bundled skill `{name}` (available: trust-integrity, visual-docs, dogfood-qa, zenith-long-horizon, all)"
         )
     })?;
     let skill_base = format!(".agents/skills/{}", doc.name);
-    write_if_allowed(canon, &format!("{skill_base}/SKILL.md"), &doc.content, false, force, written, skipped)?;
+    write_if_allowed(
+        canon,
+        &format!("{skill_base}/SKILL.md"),
+        &doc.content,
+        false,
+        force,
+        written,
+        skipped,
+    )?;
     for r in &doc.references {
         let rel_sub = if r.relative_path.is_empty() {
             format!("references/{}", r.name)
         } else {
             r.relative_path.clone()
         };
-        write_if_allowed(canon, &format!("{skill_base}/{rel_sub}"), &r.content, r.executable, force, written, skipped)?;
+        write_if_allowed(
+            canon,
+            &format!("{skill_base}/{rel_sub}"),
+            &r.content,
+            r.executable,
+            force,
+            written,
+            skipped,
+        )?;
     }
     Ok(doc.name)
 }
@@ -102,9 +123,18 @@ fn deploy_engagement_scaffold(
     skipped: &mut Vec<String>,
 ) -> Result<(), String> {
     for (rel, body) in [
-        (".agents/trust-integrity-engagement/ENGAGEMENT_CHARTER.md", SCAFFOLD_CHARTER),
-        (".agents/trust-integrity-engagement/DELEGATION_HANDOFF.md", SCAFFOLD_HANDOFF),
-        (".agents/trust-integrity-engagement/trust-ci-snippet.yml", SCAFFOLD_CI_SNIPPET),
+        (
+            ".agents/trust-integrity-engagement/ENGAGEMENT_CHARTER.md",
+            SCAFFOLD_CHARTER,
+        ),
+        (
+            ".agents/trust-integrity-engagement/DELEGATION_HANDOFF.md",
+            SCAFFOLD_HANDOFF,
+        ),
+        (
+            ".agents/trust-integrity-engagement/trust-ci-snippet.yml",
+            SCAFFOLD_CI_SNIPPET,
+        ),
     ] {
         write_if_allowed(canon, rel, body, false, force, written, skipped)?;
     }
@@ -148,7 +178,12 @@ impl ISkillDeployer for FsSkillDeployer {
             )?);
         }
         if include_scaffold {
-            deploy_engagement_scaffold(&canon, force, &mut written_files, &mut skipped_existing_files)?;
+            deploy_engagement_scaffold(
+                &canon,
+                force,
+                &mut written_files,
+                &mut skipped_existing_files,
+            )?;
         }
 
         Ok(SkillDeployReport {

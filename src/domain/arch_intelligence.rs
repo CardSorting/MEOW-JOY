@@ -68,7 +68,9 @@ fn detect_responsibility_creep(
         }
         let declared_pure = idx
             .and_then(|i| analyses[i].declared_zone.as_deref())
-            .is_some_and(|z| z.eq_ignore_ascii_case("domain") || z.eq_ignore_ascii_case("plumbing"));
+            .is_some_and(|z| {
+                z.eq_ignore_ascii_case("domain") || z.eq_ignore_ascii_case("plumbing")
+            });
         let confidence = if declared_pure {
             EvidenceLevel::Contradicted
         } else {
@@ -205,7 +207,12 @@ fn detect_boundary_and_transitive_creep(
                 path.len() - 1
             );
             findings.push(ArchFinding {
-                finding_id: stable_finding_id("ARCH-TRANS-CREEP", &src.relative_path, 1, &target_file),
+                finding_id: stable_finding_id(
+                    "ARCH-TRANS-CREEP",
+                    &src.relative_path,
+                    1,
+                    &target_file,
+                ),
                 category: ArchFindingCategory::DependencyCreep,
                 priority: FindingPriority::High,
                 priority_score: 79.0,
@@ -216,7 +223,9 @@ fn detect_boundary_and_transitive_creep(
                 responsible_functions: functions_in_file(&inv.functions, &src.relative_path, 3),
                 dependency_path: path.clone(),
                 responsibility_explanation: reason,
-                behavioral_risk: "Transitive dependency pulls forbidden outer-layer code into kernel paths".to_string(),
+                behavioral_risk:
+                    "Transitive dependency pulls forbidden outer-layer code into kernel paths"
+                        .to_string(),
                 confidence: EvidenceLevel::Corroborated,
                 evidence: vec![EvidenceItem {
                     level: EvidenceLevel::Corroborated,
@@ -225,8 +234,11 @@ fn detect_boundary_and_transitive_creep(
                     claim: format!("Transitive path: {}", path.join(" -> ")),
                     provenance: "csr_transitive_bfs_paths".to_string(),
                 }],
-                recommended_action: "Break intermediate boundary leak with a Domain trait/interface.".to_string(),
-                validation_requirements: vec!["Run cross-zone boundary and integration tests".to_string()],
+                recommended_action:
+                    "Break intermediate boundary leak with a Domain trait/interface.".to_string(),
+                validation_requirements: vec![
+                    "Run cross-zone boundary and integration tests".to_string(),
+                ],
                 remediation_status: "open".to_string(),
             });
         }
@@ -291,7 +303,10 @@ fn detect_duplicate_subsystems(
         if distinct_subs.len() >= 2 {
             let subs: Vec<&str> = distinct_subs.into_iter().collect();
             let pair = (subs[0].to_string(), subs[1].to_string());
-            let detail = format!("{}:{} <-> {}:{}", entries[0].1, entries[0].2, entries[1].1, entries[1].2);
+            let detail = format!(
+                "{}:{} <-> {}:{}",
+                entries[0].1, entries[0].2, entries[1].1, entries[1].2
+            );
             sub_pair_overlaps.entry(pair).or_default().push(detail);
         }
     }
@@ -451,7 +466,10 @@ fn detect_state_and_duplicate_caches(
             category: ArchFindingCategory::StateCacheBloat,
             priority: FindingPriority::Medium,
             priority_score: 66.0,
-            subsystem: path_to_idx.get(lead.as_str()).map(|&i| inv.file_to_subsystem[i].clone()).unwrap_or_default(),
+            subsystem: path_to_idx
+                .get(lead.as_str())
+                .map(|&i| inv.file_to_subsystem[i].clone())
+                .unwrap_or_default(),
             file: lead,
             line: 1,
             affected_components: cache_ids,
@@ -462,7 +480,9 @@ fn detect_state_and_duplicate_caches(
                 files_vec.len(),
                 files_vec.join(", ")
             ),
-            behavioral_risk: "Fragmented cache invalidation can serve stale entries across subsystems".to_string(),
+            behavioral_risk:
+                "Fragmented cache invalidation can serve stale entries across subsystems"
+                    .to_string(),
             confidence: EvidenceLevel::Inferred,
             evidence: vec![EvidenceItem {
                 level: EvidenceLevel::Inferred,
@@ -471,8 +491,12 @@ fn detect_state_and_duplicate_caches(
                 claim: format!("{} independent cache state records found", files_vec.len()),
                 provenance: "state_inventory_cross_correlation".to_string(),
             }],
-            recommended_action: "Consolidate overlapping caches or coordinate explicit invalidation keys.".to_string(),
-            validation_requirements: vec!["Verify cache invalidation consistency across writers".to_string()],
+            recommended_action:
+                "Consolidate overlapping caches or coordinate explicit invalidation keys."
+                    .to_string(),
+            validation_requirements: vec![
+                "Verify cache invalidation consistency across writers".to_string(),
+            ],
             remediation_status: "open".to_string(),
         });
     }
@@ -500,17 +524,27 @@ fn detect_dumping_grounds_and_outliers(
                     "Class `{}` accumulates {} unrelated responsibilities {:?} with cohesion={:.2}",
                     c.name, c.responsibility_count, c.responsibilities, c.cohesion_score
                 ),
-                behavioral_risk: "High change-impact blast radius and tangled state ownership".to_string(),
+                behavioral_risk: "High change-impact blast radius and tangled state ownership"
+                    .to_string(),
                 confidence: EvidenceLevel::Observed,
                 evidence: vec![EvidenceItem {
                     level: EvidenceLevel::Observed,
                     source_file: c.file.clone(),
                     line: c.start_line,
-                    claim: format!("{} responsibilities, {} mutable fields, max method complexity {}", c.responsibility_count, c.mutable_fields.len(), c.max_method_complexity),
+                    claim: format!(
+                        "{} responsibilities, {} mutable fields, max method complexity {}",
+                        c.responsibility_count,
+                        c.mutable_fields.len(),
+                        c.max_method_complexity
+                    ),
                     provenance: "class_profile_analyzer".to_string(),
                 }],
-                recommended_action: "Decompose unrelated responsibilities into cohesive collaborating types.".to_string(),
-                validation_requirements: vec!["Preserve public interface contracts and state invariants".to_string()],
+                recommended_action:
+                    "Decompose unrelated responsibilities into cohesive collaborating types."
+                        .to_string(),
+                validation_requirements: vec![
+                    "Preserve public interface contracts and state invariants".to_string(),
+                ],
                 remediation_status: "open".to_string(),
             });
         }
@@ -524,7 +558,11 @@ fn detect_dumping_grounds_and_outliers(
             .get(f.file.as_str())
             .map(|&idx| inv.blast_radius_by_file[idx])
             .unwrap_or(0);
-        let score = (45.0 + f.cognitive_complexity as f64 * 0.5 + f.cyclomatic_complexity as f64 * 0.5 + blast as f64 * 2.0).min(98.0);
+        let score = (45.0
+            + f.cognitive_complexity as f64 * 0.5
+            + f.cyclomatic_complexity as f64 * 0.5
+            + blast as f64 * 2.0)
+            .min(98.0);
         findings.push(ArchFinding {
             finding_id: stable_finding_id("ARCH-FN-OUTLIER", &f.file, f.start_line, &f.qualified_name),
             category: ArchFindingCategory::FunctionComplexityOutlier,
@@ -568,27 +606,60 @@ pub fn compute_economics(
     scan_ms: f64,
     test_case_count: usize,
 ) -> QuantitativeComplexityEconomics {
-    let cyc_vals: Vec<usize> = inv.functions.iter().map(|f| f.cyclomatic_complexity).collect();
-    let cog_vals: Vec<usize> = inv.functions.iter().map(|f| f.cognitive_complexity).collect();
+    let cyc_vals: Vec<usize> = inv
+        .functions
+        .iter()
+        .map(|f| f.cyclomatic_complexity)
+        .collect();
+    let cog_vals: Vec<usize> = inv
+        .functions
+        .iter()
+        .map(|f| f.cognitive_complexity)
+        .collect();
     let cyc_dist = compute_distribution(&cyc_vals, 0);
     let cog_dist = compute_distribution(&cog_vals, 0);
 
     let mean_cohesion = if inv.classes.is_empty() {
         1.0
     } else {
-        (inv.classes.iter().map(|c| c.cohesion_score).sum::<f64>() / inv.classes.len() as f64 * 100.0).round() / 100.0
+        (inv.classes.iter().map(|c| c.cohesion_score).sum::<f64>() / inv.classes.len() as f64
+            * 100.0)
+            .round()
+            / 100.0
     };
     let mean_blast = if inv.classes.is_empty() {
         0.0
     } else {
-        (inv.classes.iter().map(|c| c.blast_radius as f64).sum::<f64>() / inv.classes.len() as f64 * 100.0).round() / 100.0
+        (inv.classes
+            .iter()
+            .map(|c| c.blast_radius as f64)
+            .sum::<f64>()
+            / inv.classes.len() as f64
+            * 100.0)
+            .round()
+            / 100.0
     };
     let cov_sub_ratio = if inv.subsystems.is_empty() {
         0.0
     } else {
-        (inv.subsystems.iter().map(|s| s.test_coverage_ratio).sum::<f64>() / inv.subsystems.len() as f64 * 100.0).round() / 100.0
+        (inv.subsystems
+            .iter()
+            .map(|s| s.test_coverage_ratio)
+            .sum::<f64>()
+            / inv.subsystems.len() as f64
+            * 100.0)
+            .round()
+            / 100.0
     };
-    let obs_count = findings.iter().filter(|f| matches!(f.confidence, EvidenceLevel::Observed | EvidenceLevel::Corroborated)).count();
+    let obs_count = findings
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.confidence,
+                EvidenceLevel::Observed | EvidenceLevel::Corroborated
+            )
+        })
+        .count();
     let obs_ratio = if findings.is_empty() {
         1.0
     } else {
@@ -602,14 +673,29 @@ pub fn compute_economics(
         structural_size_functions: inv.workspace.total_functions,
         function_cyclomatic_p90: cyc_dist.p90,
         function_cognitive_p90: cog_dist.p90,
-        function_outlier_count: inv.functions.iter().filter(|f| f.is_complexity_outlier).count(),
+        function_outlier_count: inv
+            .functions
+            .iter()
+            .filter(|f| f.is_complexity_outlier)
+            .count(),
         class_mean_cohesion: mean_cohesion,
         class_dumping_ground_count: inv.classes.iter().filter(|c| c.is_dumping_ground).count(),
         dependency_total_edges: inv.workspace.total_internal_edges,
         dependency_external_count: inv.workspace.total_external_dependencies,
-        architecture_boundary_violations: findings.iter().filter(|f| matches!(f.category, ArchFindingCategory::BoundaryViolation | ArchFindingCategory::DependencyCreep)).count(),
+        architecture_boundary_violations: findings
+            .iter()
+            .filter(|f| {
+                matches!(
+                    f.category,
+                    ArchFindingCategory::BoundaryViolation | ArchFindingCategory::DependencyCreep
+                )
+            })
+            .count(),
         architecture_cycles: inv.subsystems.iter().map(|s| s.cycle_count).sum(),
-        kernel_responsibility_creep_count: findings.iter().filter(|f| matches!(f.category, ArchFindingCategory::ResponsibilityCreep)).count(),
+        kernel_responsibility_creep_count: findings
+            .iter()
+            .filter(|f| matches!(f.category, ArchFindingCategory::ResponsibilityCreep))
+            .count(),
         kernel_dependency_surface: inv.critical_files.len(),
         state_total_records: inv.states.len(),
         state_unbounded_caches: inv.states.iter().filter(|s| s.is_unbounded).count(),
@@ -706,7 +792,10 @@ fn shortest_dependency_path(
         }
     }
     if !visited[target] {
-        return vec![analyses[start].relative_path.clone(), analyses[target].relative_path.clone()];
+        return vec![
+            analyses[start].relative_path.clone(),
+            analyses[target].relative_path.clone(),
+        ];
     }
     let mut path = Vec::new();
     let mut cur = target;

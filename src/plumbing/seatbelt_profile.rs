@@ -437,9 +437,8 @@ fn check_network_upload_exfiltration(
     }
 
     if has_pipe_in {
-        let prior_stages_have_env_or_cred = split_unquoted_pipes(full_stmt)
-            .into_iter()
-            .any(|pipe_seg| {
+        let prior_stages_have_env_or_cred =
+            split_unquoted_pipes(full_stmt).into_iter().any(|pipe_seg| {
                 let words = tokenize_shell_words(&pipe_seg);
                 let (head, _) = strip_command_wrappers(&words);
                 let is_bare_env = head.is_none()
@@ -453,7 +452,8 @@ fn check_network_upload_exfiltration(
                     return true;
                 }
                 words.iter().any(|w| {
-                    let t = w.trim_matches(|c| matches!(c, '"' | '\'' | ';' | '|' | '&' | '<' | '>'));
+                    let t =
+                        w.trim_matches(|c| matches!(c, '"' | '\'' | ';' | '|' | '&' | '<' | '>'));
                     t == ".env"
                         || t.ends_with("/.env")
                         || DeterministicSecretRedactor::classify_sensitive_path(
@@ -471,7 +471,9 @@ fn check_network_upload_exfiltration(
     }
     if let Some(flag) = upload_flag {
         return Some(CommandSecurityVerdict::RequireApproval {
-            reason: format!("`{bin}` data/file upload (`{flag}`) requires explicit user approval outside Full Access"),
+            reason: format!(
+                "`{bin}` data/file upload (`{flag}`) requires explicit user approval outside Full Access"
+            ),
         });
     }
     None

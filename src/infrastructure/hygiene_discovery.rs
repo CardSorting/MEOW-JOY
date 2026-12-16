@@ -152,7 +152,13 @@ pub(crate) fn discover_candidates(
             let name = entry.file_name().to_string_lossy().to_string();
             if matches!(
                 name.as_str(),
-                ".git" | ".heav3ns" | ".meow-joy" | ".meow-cache" | ".meow-state" | ".agents" | ".github"
+                ".git"
+                    | ".heav3ns"
+                    | ".meow-joy"
+                    | ".meow-cache"
+                    | ".meow-state"
+                    | ".agents"
+                    | ".github"
             ) {
                 continue;
             }

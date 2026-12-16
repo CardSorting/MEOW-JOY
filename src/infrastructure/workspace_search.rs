@@ -9,9 +9,9 @@ use crate::infrastructure::workspace_index::{
     get_or_build_workspace_index_with_cancel, read_text_cached_bounded,
 };
 use crate::plumbing::text_diff::safe_utf8_prefix;
-use crate::plumbing::traversal_guard::{is_ignored_workspace_dir, TraversalBudget};
+use crate::plumbing::traversal_guard::{TraversalBudget, is_ignored_workspace_dir};
 use regex::{Regex, RegexBuilder};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -142,11 +142,8 @@ pub fn collect_source_files(target: &Path, out: &mut Vec<PathBuf>) {
     collect_source_files_with_cancel(target, out, &|| false);
 }
 
-pub fn collect_source_files_with_cancel<F>(
-    target: &Path,
-    out: &mut Vec<PathBuf>,
-    is_cancelled: &F,
-) where
+pub fn collect_source_files_with_cancel<F>(target: &Path, out: &mut Vec<PathBuf>, is_cancelled: &F)
+where
     F: Fn() -> bool,
 {
     if out.len() >= 1_500 || is_cancelled() {
@@ -378,9 +375,7 @@ fn search_file_lines<F>(
 ) where
     F: Fn() -> bool,
 {
-    if budget.is_exhausted()
-        || is_cancelled()
-        || verify_canonical_non_symlink_access(file).is_err()
+    if budget.is_exhausted() || is_cancelled() || verify_canonical_non_symlink_access(file).is_err()
     {
         return;
     }

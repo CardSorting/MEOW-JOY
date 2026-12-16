@@ -5,8 +5,9 @@
 //! Zero direct I/O, zero `ui` or `infrastructure` imports.
 
 use crate::domain::graph_metrics::{
-    compute_blast_radius, compute_gini_coefficient, compute_instability, compute_neighborhood,
-    compute_structural_entropy, detect_graph_cycles, find_articulation_points, CsrGraph,
+    CsrGraph, compute_blast_radius, compute_gini_coefficient, compute_instability,
+    compute_neighborhood, compute_structural_entropy, detect_graph_cycles,
+    find_articulation_points,
 };
 use crate::domain::interfaces::{IAnalysisCache, IWorkspaceScanner};
 use crate::domain::joy_rules::{
@@ -17,7 +18,7 @@ use crate::domain::models::{
     AuditOptions, AuditReport, AuditSummary, Diagnostic, DoctorSummary, HotspotEntry, Severity,
     TelemetryStats, Theme, Zone,
 };
-use crate::domain::rot_rules::{analyze_workspace_rot, is_file_local_rot_code, ResolvedEdge};
+use crate::domain::rot_rules::{ResolvedEdge, analyze_workspace_rot, is_file_local_rot_code};
 use crate::plumbing::code_types::FileAnalysis;
 use crate::plumbing::oxc_analyzer::{analyze_js_ts_file, is_oxc_supported_extension};
 use crate::plumbing::path_utils::{
@@ -168,7 +169,11 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
             let declared_zone = a.declared_zone.as_deref().and_then(Zone::from_name);
             let expected_zone = infer_zone_from_path(rel, &config);
             let effective_zone = declared_zone.or(expected_zone).unwrap_or_else(|| {
-                suggest_zone_from_metrics(a.metrics.io_entropy, a.metrics.logic_density, &a.extension)
+                suggest_zone_from_metrics(
+                    a.metrics.io_entropy,
+                    a.metrics.logic_density,
+                    &a.extension,
+                )
             });
             zones.push(effective_zone);
             *zone_counts
@@ -182,7 +187,10 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
 
             let mut record = |code: &str, sev: Severity, line: usize, msg: String| {
                 if a.bypass.has_file_bypass
-                    || a.bypass.ignored_rules.iter().any(|r| r == code || r == "ALL")
+                    || a.bypass
+                        .ignored_rules
+                        .iter()
+                        .any(|r| r == code || r == "ALL")
                 {
                     bypassed_count += 1;
                     return;
@@ -195,8 +203,16 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
                     file: rel.clone(),
                     line,
                     message: msg,
-                    sop: info.as_ref().map(|x| x.sop).unwrap_or("SOP: ALIGN_ARCHITECTURE").to_string(),
-                    remediation: info.as_ref().map(|x| x.remediation).unwrap_or("").to_string(),
+                    sop: info
+                        .as_ref()
+                        .map(|x| x.sop)
+                        .unwrap_or("SOP: ALIGN_ARCHITECTURE")
+                        .to_string(),
+                    remediation: info
+                        .as_ref()
+                        .map(|x| x.remediation)
+                        .unwrap_or("")
+                        .to_string(),
                 };
                 if sev == Severity::Error {
                     violations.push(diag);
@@ -265,7 +281,11 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
             if a.metrics.line_count > tier2_max {
                 record(
                     "SPI-203",
-                    if is_zenith { Severity::Error } else { Severity::Warning },
+                    if is_zenith {
+                        Severity::Error
+                    } else {
+                        Severity::Warning
+                    },
                     1,
                     format!(
                         "Monolith module ({} lines > {} Tier-2 cap); decompose into cohesive submodules",
@@ -346,7 +366,10 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
                     if let Some(&target_idx) = path_to_idx.get(&target_path) {
                         if target_idx != i {
                             // Runtime edge for cycle/topology (skip pure `import type` and Rust structural `mod` mounts)
-                            if !imp.is_type_only && !imp.is_mod_decl && seen_targets.insert(target_idx) {
+                            if !imp.is_type_only
+                                && !imp.is_mod_decl
+                                && seen_targets.insert(target_idx)
+                            {
                                 raw_edges.push((i as u32, target_idx as u32));
                             }
 
@@ -416,8 +439,16 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
                     file: src_file.relative_path.clone(),
                     line: 1,
                     message: msg,
-                    sop: info.as_ref().map(|x| x.sop).unwrap_or("SOP: ENFORCE_ZONE_BOUNDARY").to_string(),
-                    remediation: info.as_ref().map(|x| x.remediation).unwrap_or("").to_string(),
+                    sop: info
+                        .as_ref()
+                        .map(|x| x.sop)
+                        .unwrap_or("SOP: ENFORCE_ZONE_BOUNDARY")
+                        .to_string(),
+                    remediation: info
+                        .as_ref()
+                        .map(|x| x.remediation)
+                        .unwrap_or("")
+                        .to_string(),
                 };
                 if sev == Severity::Error {
                     violations.push(diag);
@@ -448,8 +479,16 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
                 file: lead,
                 line: 1,
                 message: msg,
-                sop: info.as_ref().map(|x| x.sop).unwrap_or("SOP: BREAK_CYCLE").to_string(),
-                remediation: info.as_ref().map(|x| x.remediation).unwrap_or("").to_string(),
+                sop: info
+                    .as_ref()
+                    .map(|x| x.sop)
+                    .unwrap_or("SOP: BREAK_CYCLE")
+                    .to_string(),
+                remediation: info
+                    .as_ref()
+                    .map(|x| x.remediation)
+                    .unwrap_or("")
+                    .to_string(),
             });
             cycle_paths.push(paths);
         }
@@ -470,8 +509,16 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
                 file: "<workspace>".to_string(),
                 line: 1,
                 message: msg,
-                sop: info.as_ref().map(|x| x.sop).unwrap_or("SOP: OBSERVE_TELEMETRY").to_string(),
-                remediation: info.as_ref().map(|x| x.remediation).unwrap_or("").to_string(),
+                sop: info
+                    .as_ref()
+                    .map(|x| x.sop)
+                    .unwrap_or("SOP: OBSERVE_TELEMETRY")
+                    .to_string(),
+                remediation: info
+                    .as_ref()
+                    .map(|x| x.remediation)
+                    .unwrap_or("")
+                    .to_string(),
             });
         }
 
@@ -577,7 +624,8 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
 
         // Stability score (0-100)
         let denom = n.max(1) as f64;
-        let penalty = (violations.len() as f64 * 12.0 + advisories.len() as f64 * 1.5) / denom * 5.0;
+        let penalty =
+            (violations.len() as f64 * 12.0 + advisories.len() as f64 * 1.5) / denom * 5.0;
         let stability_score = ((100.0 - penalty).clamp(0.0, 100.0) * 100.0).round() / 100.0;
         let passed = violations.is_empty();
         let status = if passed && rot_outcome.summary.total_rot_findings == 0 {

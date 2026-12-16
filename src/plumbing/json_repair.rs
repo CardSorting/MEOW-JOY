@@ -72,7 +72,10 @@ fn strip_markdown_json_fence(input: &str) -> &str {
     if let Some(after_open) = trimmed.strip_prefix("```") {
         if let Some(nl) = after_open.find('\n') {
             let lang = after_open[..nl].trim();
-            if lang.is_empty() || lang.eq_ignore_ascii_case("json") || lang.eq_ignore_ascii_case("jsonc") {
+            if lang.is_empty()
+                || lang.eq_ignore_ascii_case("json")
+                || lang.eq_ignore_ascii_case("jsonc")
+            {
                 let body = &after_open[nl + 1..];
                 let body_trimmed = body.trim_end();
                 if let Some(inner) = body_trimmed.strip_suffix("```") {

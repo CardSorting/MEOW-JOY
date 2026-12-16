@@ -94,7 +94,11 @@ pub fn stamp_header_tag(content: &str, extension: &str, target_zone: &str) -> (S
         return (content.to_string(), false);
     }
 
-    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let eol = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
 
     // Replace an existing comment `[LAYER: ...]` line within the header scan limit (never executable code!)
     let mut replaced = false;
@@ -138,7 +142,11 @@ pub fn stamp_header_tag(content: &str, extension: &str, target_zone: &str) -> (S
             if let Some(nl) = content[after_marker..].find('\n') {
                 let split_at = after_marker + nl + 1;
                 return (
-                    format!("{}{desired}{eol}{}", &content[..split_at], &content[split_at..]),
+                    format!(
+                        "{}{desired}{eol}{}",
+                        &content[..split_at],
+                        &content[split_at..]
+                    ),
                     true,
                 );
             }

@@ -2,7 +2,9 @@
 //! Binary-safe, symlink-safe, size-capped filesystem scanner for Documentation Sovereignty checks.
 //! Never reads non-markdown or binary blobs into memory (fixing `bin/docs-check.mjs` OOM risks).
 
-use crate::domain::docs_rules::{DocsCheckConfig, DocsCheckReport, DocsWorkspaceSnapshot, evaluate_docs_sovereignty};
+use crate::domain::docs_rules::{
+    DocsCheckConfig, DocsCheckReport, DocsWorkspaceSnapshot, evaluate_docs_sovereignty,
+};
 use crate::domain::visual_docs::{
     SemVersion, VisualPlan, VisualPlateSpec, VisualRenderReport, VisualTheme,
     apply_version_to_filename, default_visual_version, render_svg_plate,
@@ -97,7 +99,10 @@ pub fn run_docs_check(
             }
             let name = entry.file_name().to_string_lossy().to_string();
             if name.starts_with('.')
-                || matches!(name.as_str(), "target" | "node_modules" | "build" | "dist" | "out")
+                || matches!(
+                    name.as_str(),
+                    "target" | "node_modules" | "build" | "dist" | "out"
+                )
             {
                 continue;
             }
@@ -127,34 +132,28 @@ pub fn run_docs_check(
         markdown_files,
     };
     let duration_ms = (start.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
-    let report = evaluate_docs_sovereignty(
-        root_dir,
-        &snapshot,
-        &config,
-        duration_ms,
-        |resolved| {
-            // Strictly confined, fail-closed fallback for files inside dot-directories (e.g. `.agents/...`)
-            if resolved.is_empty()
-                || resolved.starts_with('/')
-                || resolved.split('/').any(|seg| seg == "..")
-            {
-                return false;
-            }
-            let candidate = root.join(resolved);
-            if candidate.exists() {
-                return candidate
-                    .canonicalize()
-                    .is_ok_and(|canon| canon.starts_with(&canon_root));
-            }
-            let md_candidate = root.join(format!("{resolved}.md"));
-            if md_candidate.exists() {
-                return md_candidate
-                    .canonicalize()
-                    .is_ok_and(|canon| canon.starts_with(&canon_root));
-            }
-            false
-        },
-    );
+    let report = evaluate_docs_sovereignty(root_dir, &snapshot, &config, duration_ms, |resolved| {
+        // Strictly confined, fail-closed fallback for files inside dot-directories (e.g. `.agents/...`)
+        if resolved.is_empty()
+            || resolved.starts_with('/')
+            || resolved.split('/').any(|seg| seg == "..")
+        {
+            return false;
+        }
+        let candidate = root.join(resolved);
+        if candidate.exists() {
+            return candidate
+                .canonicalize()
+                .is_ok_and(|canon| canon.starts_with(&canon_root));
+        }
+        let md_candidate = root.join(format!("{resolved}.md"));
+        if md_candidate.exists() {
+            return md_candidate
+                .canonicalize()
+                .is_ok_and(|canon| canon.starts_with(&canon_root));
+        }
+        false
+    });
     crate::infrastructure::disk_cache::store_hot_docs_report(
         cache_key,
         &canon_root,
@@ -212,8 +211,12 @@ pub fn render_visual_plates(
         }
         None => None,
     };
-    fs::create_dir_all(out_dir)
-        .map_err(|e| format!("Failed to create visual output directory '{}': {e}", out_dir.display()))?;
+    fs::create_dir_all(out_dir).map_err(|e| {
+        format!(
+            "Failed to create visual output directory '{}': {e}",
+            out_dir.display()
+        )
+    })?;
 
     let mut effective_specs = Vec::with_capacity(specs.len());
     let mut written_paths = Vec::with_capacity(specs.len());
@@ -240,7 +243,8 @@ pub fn render_visual_plates(
         .or_else(|| effective_specs.first().map(|s| s.version.as_str()))
         .unwrap_or("v1.0.0");
     let guide_written = if write_guide {
-        let guide_md = render_visual_guide_markdown(&effective_specs, &relative_names, guide_version);
+        let guide_md =
+            render_visual_guide_markdown(&effective_specs, &relative_names, guide_version);
         let guide_path = out_dir.join("VISUAL_GUIDE.md");
         atomic_write_file_raw(&guide_path, guide_md.as_bytes())?;
         Some(guide_path.to_string_lossy().to_string())

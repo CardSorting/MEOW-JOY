@@ -328,7 +328,11 @@ pub fn compute_neighborhood(graph: &CsrGraph, seeds: &[u32], max_hops: usize) ->
         if depth >= max_hops {
             continue;
         }
-        for &next in graph.out_neighbors(curr).iter().chain(graph.in_neighbors(curr).iter()) {
+        for &next in graph
+            .out_neighbors(curr)
+            .iter()
+            .chain(graph.in_neighbors(curr).iter())
+        {
             if visited.insert(next) {
                 queue.push_back((next, depth + 1));
             }

@@ -13,13 +13,13 @@ use meow_joy::ui::arch_formatters::{
 use meow_joy::ui::cli_args::{
     ArchCommand, Cli, Commands, HygieneCommand, OutputFormat, SweepCommand, ZenithCommand,
 };
+use meow_joy::ui::doctor_cli::{emit_cli_error, handle_doctor_command, handle_init_command};
 use meow_joy::ui::formatters::{
     format_compact_report, format_docs_check_report, format_doctor_report, format_explain_output,
     format_github_annotations, format_heal_report, format_rot_report, format_sarif_report,
     format_sweep_apply_report, format_sweep_compact, format_sweep_report,
     format_sweep_rollback_report, format_text_report,
 };
-use meow_joy::ui::doctor_cli::{emit_cli_error, handle_doctor_command, handle_init_command};
 use meow_joy::ui::trust_cli::handle_trust_command;
 use meow_joy::ui::visual_cli::{handle_skills_command, handle_visual_command};
 use std::process::ExitCode;
@@ -44,7 +44,9 @@ fn main() -> ExitCode {
                 Some(raw) => match Theme::from_str_name(&raw) {
                     Some(t) => Some(t),
                     None => {
-                        emit_cli_error(&format!("invalid --theme `{raw}` (expected strict|relaxed|safety|zenith)"));
+                        emit_cli_error(&format!(
+                            "invalid --theme `{raw}` (expected strict|relaxed|safety|zenith)"
+                        ));
                         return ExitCode::from(2);
                     }
                 },
@@ -162,8 +164,14 @@ fn main() -> ExitCode {
                     deep,
                     ..ZenithPolicy::default()
                 };
-                match meow_joy::zenith_start(&id, &target, policy, cli.state_dir, cli.cache_dir, use_cache)
-                {
+                match meow_joy::zenith_start(
+                    &id,
+                    &target,
+                    policy,
+                    cli.state_dir,
+                    cli.cache_dir,
+                    use_cache,
+                ) {
                     Ok(session) => {
                         println!(
                             "{}",
@@ -382,7 +390,8 @@ fn main() -> ExitCode {
                             if json {
                                 println!(
                                     "{}",
-                                    serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into())
+                                    serde_json::to_string_pretty(&rep)
+                                        .unwrap_or_else(|_| "{}".into())
                                 );
                             } else {
                                 println!("{}", rep.format_human_report());
@@ -482,31 +491,68 @@ fn main() -> ExitCode {
                 target,
                 save,
                 id,
+                list,
                 json,
-            } => match meow_joy::arch_baseline(
-                &target,
-                use_cache,
-                save,
-                id.as_deref(),
-                cli.state_dir,
-                cli.cache_dir,
-            ) {
-                Ok(b) => {
+            } => {
+                if list {
                     if json {
-                        println!(
-                            "{}",
-                            serde_json::to_string_pretty(&b).unwrap_or_else(|_| "{}".into())
-                        );
+                        match meow_joy::arch_list_baselines(&target, cli.state_dir) {
+                            Ok(ids) => {
+                                println!(
+                                    "{}",
+                                    serde_json::to_string_pretty(&ids)
+                                        .unwrap_or_else(|_| "[]".into())
+                                );
+                                ExitCode::SUCCESS
+                            }
+                            Err(e) => {
+                                emit_cli_error(&e);
+                                ExitCode::from(1)
+                            }
+                        }
                     } else {
-                        print!("{}", format_arch_baseline_text(&b));
+                        match meow_joy::arch_history_baselines(&target, cli.state_dir) {
+                            Ok(hist) => {
+                                print!(
+                                    "{}",
+                                    meow_joy::ui::arch_formatters::format_arch_history_table(&hist)
+                                );
+                                ExitCode::SUCCESS
+                            }
+                            Err(e) => {
+                                emit_cli_error(&e);
+                                ExitCode::from(1)
+                            }
+                        }
                     }
-                    ExitCode::SUCCESS
+                } else {
+                    match meow_joy::arch_baseline(
+                        &target,
+                        use_cache,
+                        save,
+                        id.as_deref(),
+                        cli.state_dir,
+                        cli.cache_dir,
+                    ) {
+                        Ok(b) => {
+                            if json {
+                                println!(
+                                    "{}",
+                                    serde_json::to_string_pretty(&b)
+                                        .unwrap_or_else(|_| "{}".into())
+                                );
+                            } else {
+                                print!("{}", format_arch_baseline_text(&b));
+                            }
+                            ExitCode::SUCCESS
+                        }
+                        Err(e) => {
+                            emit_cli_error(&e);
+                            ExitCode::from(1)
+                        }
+                    }
                 }
-                Err(e) => {
-                    emit_cli_error(&e);
-                    ExitCode::from(1)
-                }
-            },
+            }
 
             ArchCommand::Diff {
                 target,
@@ -570,28 +616,26 @@ fn main() -> ExitCode {
                 }
             },
 
-            ArchCommand::Remediate { target, json } => match meow_joy::arch_remediate(
-                &target,
-                use_cache,
-                cli.state_dir,
-                cli.cache_dir,
-            ) {
-                Ok(props) => {
-                    if json {
-                        println!(
-                            "{}",
-                            serde_json::to_string_pretty(&props).unwrap_or_else(|_| "[]".into())
-                        );
-                    } else {
-                        print!("{}", format_arch_proposals_text(&props));
+            ArchCommand::Remediate { target, json } => {
+                match meow_joy::arch_remediate(&target, use_cache, cli.state_dir, cli.cache_dir) {
+                    Ok(props) => {
+                        if json {
+                            println!(
+                                "{}",
+                                serde_json::to_string_pretty(&props)
+                                    .unwrap_or_else(|_| "[]".into())
+                            );
+                        } else {
+                            print!("{}", format_arch_proposals_text(&props));
+                        }
+                        ExitCode::SUCCESS
                     }
-                    ExitCode::SUCCESS
+                    Err(e) => {
+                        emit_cli_error(&e);
+                        ExitCode::from(1)
+                    }
                 }
-                Err(e) => {
-                    emit_cli_error(&e);
-                    ExitCode::from(1)
-                }
-            },
+            }
 
             ArchCommand::Verify {
                 target,
@@ -626,23 +670,33 @@ fn main() -> ExitCode {
             },
 
             ArchCommand::History { target, json } => {
-                match meow_joy::arch_list_baselines(&target, cli.state_dir) {
-                    Ok(ids) => {
-                        if json {
+                if json {
+                    match meow_joy::arch_list_baselines(&target, cli.state_dir) {
+                        Ok(ids) => {
                             println!(
                                 "{}",
                                 serde_json::to_string_pretty(&ids).unwrap_or_else(|_| "[]".into())
                             );
-                        } else {
-                            for id in ids {
-                                println!("{id}");
-                            }
+                            ExitCode::SUCCESS
                         }
-                        ExitCode::SUCCESS
+                        Err(e) => {
+                            emit_cli_error(&e);
+                            ExitCode::from(1)
+                        }
                     }
-                    Err(e) => {
-                        emit_cli_error(&e);
-                        ExitCode::from(1)
+                } else {
+                    match meow_joy::arch_history_baselines(&target, cli.state_dir) {
+                        Ok(hist) => {
+                            print!(
+                                "{}",
+                                meow_joy::ui::arch_formatters::format_arch_history_table(&hist)
+                            );
+                            ExitCode::SUCCESS
+                        }
+                        Err(e) => {
+                            emit_cli_error(&e);
+                            ExitCode::from(1)
+                        }
                     }
                 }
             }
@@ -694,7 +748,9 @@ fn main() -> ExitCode {
                 Some(raw) => match Theme::from_str_name(&raw) {
                     Some(t) => Some(t),
                     None => {
-                        emit_cli_error(&format!("invalid --theme `{raw}` (expected strict|relaxed|safety|zenith)"));
+                        emit_cli_error(&format!(
+                            "invalid --theme `{raw}` (expected strict|relaxed|safety|zenith)"
+                        ));
                         return ExitCode::from(2);
                     }
                 },
@@ -743,7 +799,7 @@ fn main() -> ExitCode {
         Commands::Serve => match meow_joy::protocol::serve_stdio_ndjson() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                    emit_cli_error(&format!("serve error: {e}"));
+                emit_cli_error(&format!("serve error: {e}"));
                 ExitCode::from(1)
             }
         },
@@ -758,13 +814,28 @@ fn main() -> ExitCode {
             target,
             strict,
             json,
-        } => handle_doctor_command(&target, strict, json, cli.state_dir, cli.cache_dir, use_cache),
+        } => handle_doctor_command(
+            &target,
+            strict,
+            json,
+            cli.state_dir,
+            cli.cache_dir,
+            use_cache,
+        ),
 
         Commands::Init {
             target,
             no_scaffold,
             force,
             json,
-        } => handle_init_command(&target, no_scaffold, force, json, cli.state_dir, cli.cache_dir, use_cache),
+        } => handle_init_command(
+            &target,
+            no_scaffold,
+            force,
+            json,
+            cli.state_dir,
+            cli.cache_dir,
+            use_cache,
+        ),
     }
 }

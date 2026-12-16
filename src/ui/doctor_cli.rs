@@ -9,7 +9,10 @@ use crate::plumbing::secret_redactor::DeterministicSecretRedactor;
 /// Prints a secret-redacted CLI error message to stderr (`[meow-joy] error: ...`).
 /// Guarantees zero accidental token/credential leakage across all CLI subcommands.
 pub fn emit_cli_error(msg: &str) {
-    eprintln!("[meow-joy] error: {}", DeterministicSecretRedactor::redact(msg));
+    eprintln!(
+        "[meow-joy] error: {}",
+        DeterministicSecretRedactor::redact(msg)
+    );
 }
 
 pub fn format_workspace_doctor_text(rep: &WorkspaceDoctorReport) -> String {
@@ -24,7 +27,10 @@ pub fn format_workspace_doctor_text(rep: &WorkspaceDoctorReport) -> String {
         rep.duration_ms
     );
     for p in &rep.pillars {
-        out.push_str(&format!("  [{:<4}] {:<28} — {}\n", p.status, p.name, p.summary));
+        out.push_str(&format!(
+            "  [{:<4}] {:<28} — {}\n",
+            p.status, p.name, p.summary
+        ));
     }
     if !rep.next_actions.is_empty() {
         out.push_str("\nNext Recommended Actions:\n");
@@ -43,7 +49,11 @@ pub fn format_workspace_init_text(rep: &WorkspaceInitReport) -> String {
         rep.skills_deploy.deployed_skills.join(", "),
         rep.skills_deploy.written_files.len(),
         rep.skills_deploy.skipped_existing_files.len(),
-        if rep.skills_deploy.scaffold_created { "yes" } else { "no" },
+        if rep.skills_deploy.scaffold_created {
+            "yes"
+        } else {
+            "no"
+        },
         rep.duration_ms
     );
     if let Some(ref b) = rep.arch_baseline_id {
@@ -76,7 +86,10 @@ pub fn handle_doctor_command(
     match crate::workspace_doctor(target, state_dir, cache_dir, use_cache) {
         Ok(rep) => {
             if json {
-                println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into()));
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into())
+                );
             } else {
                 print!("{}", format_workspace_doctor_text(&rep));
             }
@@ -107,7 +120,10 @@ pub fn handle_init_command(
     match crate::workspace_init(target, !no_scaffold, force, state_dir, cache_dir, use_cache) {
         Ok(rep) => {
             if json {
-                println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into()));
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into())
+                );
             } else {
                 print!("{}", format_workspace_init_text(&rep));
             }

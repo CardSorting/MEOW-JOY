@@ -101,7 +101,11 @@ export function computeClone(input: number): number {
   return acc > 100 ? acc - 50 : acc + 10;
 }
 "#;
-    write_rel(root, "src/core/cloneA.ts", &format!("/** [LAYER: CORE] */\n{clone_body}"));
+    write_rel(
+        root,
+        "src/core/cloneA.ts",
+        &format!("/** [LAYER: CORE] */\n{clone_body}"),
+    );
     write_rel(
         root,
         "src/domain/cloneB.ts",
@@ -140,15 +144,42 @@ console.log(orphanFeature());
 
     let codes: Vec<&str> = report.violations.iter().map(|d| d.code.as_str()).collect();
     assert!(!report.summary.passed);
-    assert!(codes.contains(&"SPI-112"), "expected unused import SPI-112, got {codes:?}");
-    assert!(codes.contains(&"SPI-113"), "expected self-recursive dead internal SPI-113, got {codes:?}");
-    assert!(codes.contains(&"SPI-103"), "expected zombie export SPI-103, got {codes:?}");
-    assert!(codes.contains(&"SPI-114"), "expected dead branch/commented code SPI-114, got {codes:?}");
-    assert!(codes.contains(&"SPI-115"), "expected test-only dead feature island SPI-115, got {codes:?}");
-    assert!(codes.contains(&"SPI-116"), "expected forwarding barrel class SPI-116, got {codes:?}");
-    assert!(codes.contains(&"SPI-109"), "expected cross-module AST clone SPI-109, got {codes:?}");
-    assert!(codes.contains(&"SPI-105"), "expected Domain I/O purity SPI-105, got {codes:?}");
-    assert!(codes.contains(&"SPI-106"), "expected Stateful PLUMBING SPI-106, got {codes:?}");
+    assert!(
+        codes.contains(&"SPI-112"),
+        "expected unused import SPI-112, got {codes:?}"
+    );
+    assert!(
+        codes.contains(&"SPI-113"),
+        "expected self-recursive dead internal SPI-113, got {codes:?}"
+    );
+    assert!(
+        codes.contains(&"SPI-103"),
+        "expected zombie export SPI-103, got {codes:?}"
+    );
+    assert!(
+        codes.contains(&"SPI-114"),
+        "expected dead branch/commented code SPI-114, got {codes:?}"
+    );
+    assert!(
+        codes.contains(&"SPI-115"),
+        "expected test-only dead feature island SPI-115, got {codes:?}"
+    );
+    assert!(
+        codes.contains(&"SPI-116"),
+        "expected forwarding barrel class SPI-116, got {codes:?}"
+    );
+    assert!(
+        codes.contains(&"SPI-109"),
+        "expected cross-module AST clone SPI-109, got {codes:?}"
+    );
+    assert!(
+        codes.contains(&"SPI-105"),
+        "expected Domain I/O purity SPI-105, got {codes:?}"
+    );
+    assert!(
+        codes.contains(&"SPI-106"),
+        "expected Stateful PLUMBING SPI-106, got {codes:?}"
+    );
 
     // Verify external cache did NOT pollute target repo
     assert!(!root.join(".meow-cache").exists());
@@ -204,7 +235,11 @@ fn detects_cycles_and_heals_headers_and_unused_imports() {
     // Dry-run heal leaves files untouched
     let dry = meow_joy::heal_headers(root.to_str().unwrap(), true).unwrap();
     assert_eq!(dry.files_modified, 2);
-    assert!(!fs::read_to_string(root.join("src/core/a.ts")).unwrap().contains("[LAYER:"));
+    assert!(
+        !fs::read_to_string(root.join("src/core/a.ts"))
+            .unwrap()
+            .contains("[LAYER:")
+    );
 
     // Apply header heal + rot heal
     let h1 = meow_joy::heal_headers(root.to_str().unwrap(), false).unwrap();
@@ -282,7 +317,11 @@ fn never_crashes_on_invalid_utf8_or_corrupted_syntax() {
 
     // Write invalid UTF-8 / binary garbage with a `.ts` extension
     fs::create_dir_all(root.join("src/core")).unwrap();
-    fs::write(root.join("src/core/binary_corrupt.ts"), [0u8, 0xFF, 0xFE, 0x80, 0x00]).unwrap();
+    fs::write(
+        root.join("src/core/binary_corrupt.ts"),
+        [0u8, 0xFF, 0xFE, 0x80, 0x00],
+    )
+    .unwrap();
     // Write wildly malformed TS syntax
     write_rel(
         root,
@@ -314,7 +353,11 @@ fn rust_cfg_test_mod_does_not_hide_subsequent_production_mods() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
 
-    write_rel(root, "Cargo.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n");
+    write_rel(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    );
     write_rel(root, "src/lib.rs", "// [LAYER: CORE]\npub mod core;\n");
     write_rel(
         root,
@@ -389,10 +432,9 @@ fn spider_check_reports_real_ast_rot_cycles_markdown_and_incomplete_paths() {
     assert_eq!(rep.coverage.external_imports, 1);
     assert!(rep.findings.iter().any(|f| f.rule == "SPI-100"));
     assert!(rep.findings.iter().any(|f| f.rule == "SPI-112"));
-    assert!(rep
-        .findings
-        .iter()
-        .all(|f| f.line >= 1 && f.column >= 1 && (f.severity == "error" || f.severity == "warning")));
+    assert!(rep.findings.iter().all(|f| f.line >= 1
+        && f.column >= 1
+        && (f.severity == "error" || f.severity == "warning")));
 
     // 2. Markdown file without [LAYER:] tag reports SPI-100 warning
     let md_rep = meow_joy::spider_check(
@@ -405,12 +447,9 @@ fn spider_check_reports_real_ast_rot_cycles_markdown_and_incomplete_paths() {
     assert!(md_rep.findings.iter().any(|f| f.rule == "SPI-100"));
 
     // 3. Invalid / escaping path produces transparent incomplete outcome
-    let bad_rep = meow_joy::spider_check(
-        root.to_str().unwrap(),
-        &["../escape.ts".to_string()],
-        &opts,
-    )
-    .unwrap();
+    let bad_rep =
+        meow_joy::spider_check(root.to_str().unwrap(), &["../escape.ts".to_string()], &opts)
+            .unwrap();
     assert_eq!(bad_rep.outcome, "incomplete");
     assert_eq!(bad_rep.coverage.skipped, 1);
     assert!(!bad_rep.coverage.limitations.is_empty());
@@ -434,9 +473,8 @@ fn protocol_v1_l1_hot_cache_and_serve_daemon_interop() {
     write_rel(root, "README.md", "<!-- [LAYER: UI] -->\n# Demo\n");
 
     // 1. Versioned protocol dispatch (in-process) + error/version guards
-    let hello = meow_joy::protocol::dispatch_json_line(
-        r#"{"v":1,"id":"p1","method":"hello","params":{}}"#,
-    );
+    let hello =
+        meow_joy::protocol::dispatch_json_line(r#"{"v":1,"id":"p1","method":"hello","params":{}}"#);
     assert!(hello.ok);
     assert_eq!(hello.result.as_ref().unwrap()["protocol"], "meow-joy/v1");
 
@@ -493,7 +531,10 @@ fn protocol_v1_l1_hot_cache_and_serve_daemon_interop() {
         Some(cache.path().to_path_buf()),
     )
     .unwrap();
-    assert!(r3.summary.passed, "expected pass immediately after atomic heal");
+    assert!(
+        r3.summary.passed,
+        "expected pass immediately after atomic heal"
+    );
 
     // 3. Persistent `meow-joy serve` NDJSON daemon end-to-end
     let bin = env!("CARGO_BIN_EXE_meow-joy");

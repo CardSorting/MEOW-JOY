@@ -40,9 +40,14 @@ pub fn format_trust_scan_text(report: &TrustScanReport) -> String {
         }
     }
     append_scan_groups_and_findings(report, &mut out);
-    out.push_str(&format!("\nCoverage Caveat (§10 / §37):\n  {}\n", report.coverage.coverage_caveat));
+    out.push_str(&format!(
+        "\nCoverage Caveat (§10 / §37):\n  {}\n",
+        report.coverage.coverage_caveat
+    ));
     if report.ledger_saved {
-        out.push_str("  [Ledger persisted externally — run `meow-joy trust ledger` or `trust report`]\n");
+        out.push_str(
+            "  [Ledger persisted externally — run `meow-joy trust ledger` or `trust report`]\n",
+        );
     }
     out
 }
@@ -53,22 +58,36 @@ fn append_scan_groups_and_findings(report: &TrustScanReport, out: &mut String) {
         for g in &report.root_cause_groups {
             out.push_str(&format!(
                 "  - {} [max:{}] ({} finding(s) across {} component(s)): {}\n",
-                g.root_cause_class, g.highest_severity.as_str(), g.finding_count,
-                g.affected_components.len(), g.systemic_remediation_strategy
+                g.root_cause_class,
+                g.highest_severity.as_str(),
+                g.finding_count,
+                g.affected_components.len(),
+                g.systemic_remediation_strategy
             ));
         }
     }
     if report.findings.is_empty() {
-        out.push_str("\nFindings: 0 static observations matched in inspected repository boundary.\n");
+        out.push_str(
+            "\nFindings: 0 static observations matched in inspected repository boundary.\n",
+        );
         return;
     }
     out.push_str("\nFindings (Epistemic Rigor: severity / confidence / priority kept distinct):\n");
     for f in report.findings.iter().take(40) {
         out.push_str(&format!(
             "  [{}|sev:{}|conf:{}|{:?}|{}] {} {}:{} — {}\n      id={} | evidence={} | caveat={}\n",
-            f.remediation_priority.as_str(), f.severity.as_str(), f.confidence.as_str(),
-            f.classification, f.disposition.as_str(), f.rule_id, f.component, f.line, f.title,
-            f.id, f.redacted_snippet, f.detection_limitation
+            f.remediation_priority.as_str(),
+            f.severity.as_str(),
+            f.confidence.as_str(),
+            f.classification,
+            f.disposition.as_str(),
+            f.rule_id,
+            f.component,
+            f.line,
+            f.title,
+            f.id,
+            f.redacted_snippet,
+            f.detection_limitation
         ));
     }
     if report.findings.len() > 40 {
@@ -231,14 +250,21 @@ fn append_threats_and_findings(report: &TrustScanReport, out: &mut String) {
     for t in &report.threat_model {
         out.push_str(&format!(
             "- **{}** ({}) — {} observation(s): {}\n",
-            t.dimension, t.applicability, t.observed_finding_count, t.key_scenarios.join("; ")
+            t.dimension,
+            t.applicability,
+            t.observed_finding_count,
+            t.key_scenarios.join("; ")
         ));
     }
     out.push('\n');
     for fm in &report.failure_modes {
         out.push_str(&format!(
             "- **FMEA — {}** (`{:?}`): {} | Trigger: {} | Recovery: {}\n",
-            fm.component, fm.evidence_classification, fm.failure_mode, fm.trigger, fm.containment_or_recovery
+            fm.component,
+            fm.evidence_classification,
+            fm.failure_mode,
+            fm.trigger,
+            fm.containment_or_recovery
         ));
     }
     out.push_str("\n## 4. Systemic Root-Cause Groups (§16)\n\n");
@@ -248,8 +274,11 @@ fn append_threats_and_findings(report: &TrustScanReport, out: &mut String) {
         for g in &report.root_cause_groups {
             out.push_str(&format!(
                 "- **{}** (`{}` max, {} finding(s)): {} (IDs: {})\n",
-                g.root_cause_class, g.highest_severity.as_str(), g.finding_count,
-                g.systemic_remediation_strategy, g.finding_ids.join(", ")
+                g.root_cause_class,
+                g.highest_severity.as_str(),
+                g.finding_count,
+                g.systemic_remediation_strategy,
+                g.finding_ids.join(", ")
             ));
         }
     }
@@ -262,9 +291,17 @@ fn append_threats_and_findings(report: &TrustScanReport, out: &mut String) {
         for f in &report.findings {
             out.push_str(&format!(
                 "| `{}` | `{}` | `{}:{}` | `{:?}` | `{}/{}/{}` | L{} | `{}` | {} |\n",
-                f.id, f.rule_id, f.component, f.line, f.classification,
-                f.severity.as_str(), f.confidence.as_str(), f.remediation_priority.as_str(),
-                f.verification_level.numeric(), f.disposition.as_str(), f.detection_limitation
+                f.id,
+                f.rule_id,
+                f.component,
+                f.line,
+                f.classification,
+                f.severity.as_str(),
+                f.confidence.as_str(),
+                f.remediation_priority.as_str(),
+                f.verification_level.numeric(),
+                f.disposition.as_str(),
+                f.detection_limitation
             ));
         }
     }
@@ -279,7 +316,8 @@ fn append_ledger_and_scorecard(
         out.push_str("\n## 6. Evidence-Based Decision Records (§7) & Independent Verifications (§20–§22)\n\n");
         out.push_str(&format!(
             "- **Decisions Recorded**: {}\n- **Verification Records**: {}\n",
-            l.decisions.len(), l.verifications.len()
+            l.decisions.len(),
+            l.verifications.len()
         ));
         for d in &l.decisions {
             out.push_str(&format!(
@@ -290,12 +328,18 @@ fn append_ledger_and_scorecard(
         for v in &l.verifications {
             out.push_str(&format!(
                 "- `{}` verified at `{}` by `{}` (separated={}, reproduced={}) — {}\n",
-                v.finding_id, v.verification_level.label(), v.verifier,
-                v.independent_separation_satisfied, v.reproduced_before_fix, v.evidence_summary
+                v.finding_id,
+                v.verification_level.label(),
+                v.verifier,
+                v.independent_separation_satisfied,
+                v.reproduced_before_fix,
+                v.evidence_summary
             ));
         }
     }
-    out.push_str("\n## 7. Security & Engineering Scorecard (§36) & Completeness Argument (§37)\n\n");
+    out.push_str(
+        "\n## 7. Security & Engineering Scorecard (§36) & Completeness Argument (§37)\n\n",
+    );
     for s in &report.scorecard {
         out.push_str(&format!(
             "- **{}**: `{}` — *Scope*: {} | *Limitations*: {}\n",
@@ -311,7 +355,10 @@ fn append_ledger_and_scorecard(
     ));
 }
 
-fn format_executive_assurance_report(report: &TrustScanReport, ledger: Option<&TrustLedger>) -> String {
+fn format_executive_assurance_report(
+    report: &TrustScanReport,
+    ledger: Option<&TrustLedger>,
+) -> String {
     let mut out = String::new();
     out.push_str("<!-- [LAYER: UI] -->\n");
     out.push_str("# TRUST & INTEGRITY — Executive Assurance Report (§39)\n\n");
@@ -362,14 +409,26 @@ fn format_executive_assurance_report(report: &TrustScanReport, ledger: Option<&T
 
 /// §40 Sanitized Public / Stakeholder Assurance Report.
 /// Strictly strips exploitable details, file paths, line numbers, code snippets, secrets, and internal infrastructure.
-fn format_public_assurance_report(report: &TrustScanReport, ledger: Option<&TrustLedger>) -> String {
+fn format_public_assurance_report(
+    report: &TrustScanReport,
+    ledger: Option<&TrustLedger>,
+) -> String {
     let mut out = String::new();
     out.push_str("<!-- [LAYER: UI] -->\n");
     out.push_str("# TRUST & INTEGRITY — Public Assurance Summary (§40)\n\n");
     out.push_str("> This sanitized summary communicates the assurance methodology, scope boundaries, and verified posture without exposing internal paths, code snippets, or infrastructure topology. It does not constitute formal certification or an absolute guarantee of zero vulnerabilities.\n\n");
-    out.push_str(&format!("- **Assessment Process**: TRUST & INTEGRITY — Zenith Assurance Architecture (`{}`)\n", report.schema_version));
-    out.push_str(&format!("- **Engagement Mode**: `{}`\n", report.mode.as_str()));
-    out.push_str(&format!("- **Assurance Status**: `{}`\n", report.assurance_status));
+    out.push_str(&format!(
+        "- **Assessment Process**: TRUST & INTEGRITY — Zenith Assurance Architecture (`{}`)\n",
+        report.schema_version
+    ));
+    out.push_str(&format!(
+        "- **Engagement Mode**: `{}`\n",
+        report.mode.as_str()
+    ));
+    out.push_str(&format!(
+        "- **Assurance Status**: `{}`\n",
+        report.assurance_status
+    ));
     out.push_str(&format!(
         "- **Achieved Verification Ceiling**: {}\n",
         report.achieved_assurance_ceiling.label()
@@ -475,7 +534,11 @@ pub fn format_trust_diff_text(diff: &TrustDiffReport) -> String {
         diff.root_dir,
         &diff.baseline_merkle_root[..12.min(diff.baseline_merkle_root.len())],
         &diff.current_merkle_root[..12.min(diff.current_merkle_root.len())],
-        if diff.ledger_integrity.verified { "VERIFIED" } else { "TAMPERED" },
+        if diff.ledger_integrity.verified {
+            "VERIFIED"
+        } else {
+            "TAMPERED"
+        },
         diff.new_findings.len(),
         diff.resolved_finding_ids.len(),
         diff.regressed_findings.len(),
@@ -483,13 +546,30 @@ pub fn format_trust_diff_text(diff: &TrustDiffReport) -> String {
         diff.reassessment_triggers.len()
     );
     for f in &diff.new_findings {
-        out.push_str(&format!("  + [NEW|{}] {} {}:{} — {}\n", f.severity.as_str(), f.rule_id, f.component, f.line, f.title));
+        out.push_str(&format!(
+            "  + [NEW|{}] {} {}:{} — {}\n",
+            f.severity.as_str(),
+            f.rule_id,
+            f.component,
+            f.line,
+            f.title
+        ));
     }
     for f in &diff.regressed_findings {
-        out.push_str(&format!("  ! [REGRESSED|{}] {} {}:{} — {}\n", f.severity.as_str(), f.rule_id, f.component, f.line, f.title));
+        out.push_str(&format!(
+            "  ! [REGRESSED|{}] {} {}:{} — {}\n",
+            f.severity.as_str(),
+            f.rule_id,
+            f.component,
+            f.line,
+            f.title
+        ));
     }
     for t in &diff.reassessment_triggers {
-        out.push_str(&format!("  ~ [§42 {}] {} — {}\n", t.trigger_kind, t.asset_path, t.detail));
+        out.push_str(&format!(
+            "  ~ [§42 {}] {} — {}\n",
+            t.trigger_kind, t.asset_path, t.detail
+        ));
     }
     out
 }
@@ -503,7 +583,10 @@ pub fn format_zenith_review_text(rev: &ZenithReviewReport) -> String {
         &rev.merkle_root[..16.min(rev.merkle_root.len())]
     );
     for c in &rev.checks {
-        out.push_str(&format!("  [{}] {} {} — {}\n", c.status, c.id, c.criterion, c.detail));
+        out.push_str(&format!(
+            "  [{}] {} {} — {}\n",
+            c.status, c.id, c.criterion, c.detail
+        ));
     }
     if !rev.blocking_reasons.is_empty() {
         out.push_str("\nBlocking Reasons:\n");
@@ -515,9 +598,15 @@ pub fn format_zenith_review_text(rev: &ZenithReviewReport) -> String {
 }
 
 pub fn format_trust_rules_text(rules: &[SecurityRuleExplanation]) -> String {
-    let mut out = format!("MEOW-JOY TRUST & INTEGRITY Security Rule Catalog ({} rules)\n", rules.len());
+    let mut out = format!(
+        "MEOW-JOY TRUST & INTEGRITY Security Rule Catalog ({} rules)\n",
+        rules.len()
+    );
     for r in rules {
-        out.push_str(&format!("  {:<8} [{:<28}] {}\n", r.code, r.category, r.title));
+        out.push_str(&format!(
+            "  {:<8} [{:<28}] {}\n",
+            r.code, r.category, r.title
+        ));
     }
     out
 }

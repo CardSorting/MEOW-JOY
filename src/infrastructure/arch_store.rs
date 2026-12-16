@@ -23,7 +23,9 @@ pub struct FsArchBaselineStore {
 impl FsArchBaselineStore {
     pub fn new(state_dir: Option<PathBuf>) -> Self {
         let resolved = state_dir.unwrap_or_else(default_external_arch_dir);
-        Self { state_root: resolved }
+        Self {
+            state_root: resolved,
+        }
     }
 
     fn repo_dir(&self, root_dir: &str) -> PathBuf {
@@ -39,7 +41,9 @@ impl FsArchBaselineStore {
             || id.contains("..")
             || id.contains('/')
             || id.contains('\\')
-            || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         {
             return Err(format!("Invalid baseline id `{id}`"));
         }
@@ -64,7 +68,10 @@ impl IArchBaselineStore for FsArchBaselineStore {
     ) -> Result<Option<ArchitecturalBaseline>, String> {
         Self::validate_id(baseline_id)?;
         let dir = self.repo_dir(root_dir);
-        locked_read_json(&dir.join(format!("{baseline_id}.json")), &dir.join("arch.lock"))
+        locked_read_json(
+            &dir.join(format!("{baseline_id}.json")),
+            &dir.join("arch.lock"),
+        )
     }
 
     fn load_latest_baseline(
@@ -109,7 +116,11 @@ impl IArchBaselineStore for FsArchBaselineStore {
         Ok(entries.into_iter().map(|(_, id)| id).collect())
     }
 
-    fn record_decision(&self, root_dir: &str, decision: &RemediationDecision) -> Result<(), String> {
+    fn record_decision(
+        &self,
+        root_dir: &str,
+        decision: &RemediationDecision,
+    ) -> Result<(), String> {
         Self::validate_id(&decision.proposal_id)?;
         let dir = self.repo_dir(root_dir);
         let path = dir.join("decisions.json");
@@ -123,7 +134,10 @@ impl IArchBaselineStore for FsArchBaselineStore {
 
     fn load_decisions(&self, root_dir: &str) -> Result<Vec<RemediationDecision>, String> {
         let dir = self.repo_dir(root_dir);
-        Ok(locked_read_json(&dir.join("decisions.json"), &dir.join("decisions.lock"))?.unwrap_or_default())
+        Ok(
+            locked_read_json(&dir.join("decisions.json"), &dir.join("decisions.lock"))?
+                .unwrap_or_default(),
+        )
     }
 }
 
@@ -132,7 +146,10 @@ impl FsArchBaselineStore {
         let Ok(ids) = self.list_baselines(root_dir) else {
             return;
         };
-        let auto_ids: Vec<String> = ids.into_iter().filter(|id| id.starts_with("base_")).collect();
+        let auto_ids: Vec<String> = ids
+            .into_iter()
+            .filter(|id| id.starts_with("base_"))
+            .collect();
         if auto_ids.len() <= MAX_RETAINED_AUTO_BASELINES {
             return;
         }

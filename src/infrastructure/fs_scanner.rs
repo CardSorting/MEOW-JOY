@@ -150,65 +150,66 @@ impl IWorkspaceScanner for FsWorkspaceScanner {
         let skipped_binary = AtomicUsize::new(0);
         let mut misses_to_cache: Vec<(PathBuf, CachedScannedFile)> = Vec::new();
 
-        let results: Vec<(ScannedFileEntry, Option<(PathBuf, CachedScannedFile)>)> = candidate_paths
-            .into_par_iter()
-            .filter_map(|(abs_path, rel, ext, stamp)| {
-                if let Some((len, mtime_ns)) = stamp {
-                    if let Ok(guard) = hot_file_cache().read() {
-                        if let Some(hit) = guard.get(&abs_path) {
-                            if hit.file_len == len && hit.mtime_ns == mtime_ns {
-                                FILE_L1_HITS.fetch_add(1, Ordering::Relaxed);
-                                return Some((
-                                    ScannedFileEntry {
-                                        relative_path: rel,
-                                        extension: ext,
-                                        content_hash: hit.content_hash.clone(),
-                                        byte_len: hit.content.len(),
-                                        content: hit.content.clone(),
-                                    },
-                                    None,
-                                ));
+        let results: Vec<(ScannedFileEntry, Option<(PathBuf, CachedScannedFile)>)> =
+            candidate_paths
+                .into_par_iter()
+                .filter_map(|(abs_path, rel, ext, stamp)| {
+                    if let Some((len, mtime_ns)) = stamp {
+                        if let Ok(guard) = hot_file_cache().read() {
+                            if let Some(hit) = guard.get(&abs_path) {
+                                if hit.file_len == len && hit.mtime_ns == mtime_ns {
+                                    FILE_L1_HITS.fetch_add(1, Ordering::Relaxed);
+                                    return Some((
+                                        ScannedFileEntry {
+                                            relative_path: rel,
+                                            extension: ext,
+                                            content_hash: hit.content_hash.clone(),
+                                            byte_len: hit.content.len(),
+                                            content: hit.content.clone(),
+                                        },
+                                        None,
+                                    ));
+                                }
                             }
                         }
                     }
-                }
-                FILE_L1_MISSES.fetch_add(1, Ordering::Relaxed);
-                let bytes = fs::read(&abs_path).ok()?;
-                // Fast binary check: reject files containing NUL bytes in first 1024 bytes
-                let probe_len = bytes.len().min(1024);
-                if bytes[..probe_len].contains(&0) {
-                    skipped_binary.fetch_add(1, Ordering::Relaxed);
-                    return None;
-                }
-                let Ok(content) = String::from_utf8(bytes) else {
-                    skipped_binary.fetch_add(1, Ordering::Relaxed);
-                    return None;
-                };
-                let byte_len = content.len();
-                let content_hash = blake3_hex(content.as_bytes());
-                let cache_item = stamp.map(|(file_len, mtime_ns)| {
-                    (
-                        abs_path,
-                        CachedScannedFile {
-                            file_len,
-                            mtime_ns,
-                            content_hash: content_hash.clone(),
-                            content: content.clone(),
+                    FILE_L1_MISSES.fetch_add(1, Ordering::Relaxed);
+                    let bytes = fs::read(&abs_path).ok()?;
+                    // Fast binary check: reject files containing NUL bytes in first 1024 bytes
+                    let probe_len = bytes.len().min(1024);
+                    if bytes[..probe_len].contains(&0) {
+                        skipped_binary.fetch_add(1, Ordering::Relaxed);
+                        return None;
+                    }
+                    let Ok(content) = String::from_utf8(bytes) else {
+                        skipped_binary.fetch_add(1, Ordering::Relaxed);
+                        return None;
+                    };
+                    let byte_len = content.len();
+                    let content_hash = blake3_hex(content.as_bytes());
+                    let cache_item = stamp.map(|(file_len, mtime_ns)| {
+                        (
+                            abs_path,
+                            CachedScannedFile {
+                                file_len,
+                                mtime_ns,
+                                content_hash: content_hash.clone(),
+                                content: content.clone(),
+                            },
+                        )
+                    });
+                    Some((
+                        ScannedFileEntry {
+                            relative_path: rel,
+                            extension: ext,
+                            content_hash,
+                            byte_len,
+                            content,
                         },
-                    )
-                });
-                Some((
-                    ScannedFileEntry {
-                        relative_path: rel,
-                        extension: ext,
-                        content_hash,
-                        byte_len,
-                        content,
-                    },
-                    cache_item,
-                ))
-            })
-            .collect();
+                        cache_item,
+                    ))
+                })
+                .collect();
 
         let mut files: Vec<ScannedFileEntry> = Vec::with_capacity(results.len());
         for (entry, maybe_cache) in results {

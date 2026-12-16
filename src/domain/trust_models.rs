@@ -5,7 +5,9 @@
 //! Decision Records (EBDR), Completeness Arguments (§37), and persistent engagement ledgers.
 //! Hard Invariant: 0% I/O.
 
-use crate::plumbing::security_scanner::{DiscoveredAssetKind, FileSurfaceSignals, RawSecuritySignal};
+use crate::plumbing::security_scanner::{
+    DiscoveredAssetKind, FileSurfaceSignals, RawSecuritySignal,
+};
 use crate::plumbing::trust_manifests::InlineSuppression;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -279,8 +281,17 @@ impl FailOnSeverity {
         match self {
             Self::Critical => matches!(sev, FindingSeverity::Critical),
             Self::High => matches!(sev, FindingSeverity::Critical | FindingSeverity::High),
-            Self::Medium => matches!(sev, FindingSeverity::Critical | FindingSeverity::High | FindingSeverity::Medium),
-            Self::Low => matches!(sev, FindingSeverity::Critical | FindingSeverity::High | FindingSeverity::Medium | FindingSeverity::Low),
+            Self::Medium => matches!(
+                sev,
+                FindingSeverity::Critical | FindingSeverity::High | FindingSeverity::Medium
+            ),
+            Self::Low => matches!(
+                sev,
+                FindingSeverity::Critical
+                    | FindingSeverity::High
+                    | FindingSeverity::Medium
+                    | FindingSeverity::Low
+            ),
             Self::None => false,
         }
     }

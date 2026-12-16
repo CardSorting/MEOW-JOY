@@ -46,9 +46,13 @@ pub fn build_arch_pillar(root_dir: &str, res: Result<AuditReport, String>) -> Do
             status: if rep.summary.passed { "PASS" } else { "FAIL" }.to_string(),
             summary: format!(
                 "{} | Stability {:.1}% | Rot {:.1}% | {} violation(s)",
-                rep.summary.status, rep.summary.stability_score, rep.summary.rot_index, rep.summary.violation_count
+                rep.summary.status,
+                rep.summary.stability_score,
+                rep.summary.rot_index,
+                rep.summary.violation_count
             ),
-            next_command: (!rep.summary.passed).then(|| format!("meow-joy check {root_dir} --rot --doctor --theme zenith")),
+            next_command: (!rep.summary.passed)
+                .then(|| format!("meow-joy check {root_dir} --rot --doctor --theme zenith")),
         },
         Err(e) => DoctorPillar {
             id: "arch-rot".to_string(),
@@ -121,7 +125,10 @@ pub fn build_docs_pillar(root_dir: &str, res: Result<DocsCheckReport, String>) -
     }
 }
 
-pub fn build_hygiene_pillar(root_dir: &str, res: Result<HygieneSweepReport, String>) -> DoctorPillar {
+pub fn build_hygiene_pillar(
+    root_dir: &str,
+    res: Result<HygieneSweepReport, String>,
+) -> DoctorPillar {
     match res {
         Ok(hyg) => {
             let mb = hyg.reclaimable_bytes as f64 / (1024.0 * 1024.0);
@@ -136,7 +143,8 @@ pub fn build_hygiene_pillar(root_dir: &str, res: Result<HygieneSweepReport, Stri
                     hyg.removed_items.len(),
                     hyg.disk_pressure.as_str()
                 ),
-                next_command: (status != "PASS").then(|| format!("meow-joy hygiene sweep {root_dir}")),
+                next_command: (status != "PASS")
+                    .then(|| format!("meow-joy hygiene sweep {root_dir}")),
             }
         }
         Err(e) => DoctorPillar {
@@ -153,11 +161,19 @@ pub fn build_skills_pillar(root_dir: &str, missing_skills: &[&str]) -> DoctorPil
     DoctorPillar {
         id: "agent-skills".to_string(),
         name: "Agent Skill Readiness".to_string(),
-        status: if missing_skills.is_empty() { "PASS" } else { "WARN" }.to_string(),
+        status: if missing_skills.is_empty() {
+            "PASS"
+        } else {
+            "WARN"
+        }
+        .to_string(),
         summary: if missing_skills.is_empty() {
             "All 3 canonical MEOW-JOY skills installed in .agents/skills/".to_string()
         } else {
-            format!("Missing skill(s) in .agents/skills/: {}", missing_skills.join(", "))
+            format!(
+                "Missing skill(s) in .agents/skills/: {}",
+                missing_skills.join(", ")
+            )
         },
         next_command: (!missing_skills.is_empty())
             .then(|| format!("meow-joy skills deploy all {root_dir} --scaffold")),

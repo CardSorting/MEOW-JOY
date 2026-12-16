@@ -7,6 +7,7 @@ pub mod arch_types;
 pub mod bundled_skills;
 pub mod code_types;
 pub mod comment_styles;
+pub mod contention_scanner;
 pub mod fuzzy_patch;
 pub mod git_porcelain;
 pub mod hash_utils;

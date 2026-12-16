@@ -11,9 +11,11 @@ use crate::domain::sweep_models::{
     SweepApplyReport, SweepDecisionRecord, SweepKnowledgeBase, SweepRollbackReport,
     SweepRollbackSnapshot, SweepTelemetry, WorkspaceSweepReport,
 };
-use crate::domain::sweep_rules::{analyze_workspace_tests, SweepAnalysisInput};
+use crate::domain::sweep_rules::{SweepAnalysisInput, analyze_workspace_tests};
 use crate::plumbing::oxc_analyzer::{analyze_js_ts_file, is_oxc_supported_extension};
-use crate::plumbing::path_utils::{is_test_file_path, normalize_slashes, resolve_workspace_import_target};
+use crate::plumbing::path_utils::{
+    is_test_file_path, normalize_slashes, resolve_workspace_import_target,
+};
 use crate::plumbing::polyglot_scanner::analyze_polyglot_file;
 use crate::plumbing::rot_healer::blake3_hex;
 use crate::plumbing::test_extractor::{extract_tests_from_file, is_sweepable_test_file};
@@ -52,7 +54,8 @@ impl<'a, S: IWorkspaceScanner, K: ISweepStore> SuiteSweeper<'a, S, K> {
                 .iter()
                 .filter(|p| p.safe_to_auto_apply)
                 .count();
-            aggregate.estimated_safe_lines_removable += report.savings.estimated_safe_lines_removable;
+            aggregate.estimated_safe_lines_removable +=
+                report.savings.estimated_safe_lines_removable;
             aggregate.estimated_subprocesses_removable +=
                 report.savings.estimated_subprocesses_removable;
             workspaces.push(report);
@@ -253,8 +256,11 @@ impl<'a, S: IWorkspaceScanner, K: ISweepStore> SuiteSweeper<'a, S, K> {
             } else {
                 // Automatic rollback on verification failure!
                 for entry in &snapshot.files {
-                    self.scanner
-                        .write_file(root_dir, &entry.relative_path, &entry.original_content)?;
+                    self.scanner.write_file(
+                        root_dir,
+                        &entry.relative_path,
+                        &entry.original_content,
+                    )?;
                 }
                 snapshot.status = "auto_rolled_back".to_string();
                 let _ = self.store.save_snapshot(&snapshot);
@@ -282,7 +288,11 @@ impl<'a, S: IWorkspaceScanner, K: ISweepStore> SuiteSweeper<'a, S, K> {
                     },
                     reason: verification_detail.clone(),
                     file_hashes: p.involved_file_hashes.clone(),
-                    measured_lines_saved: if rolled_back { 0 } else { p.estimated_lines_saved },
+                    measured_lines_saved: if rolled_back {
+                        0
+                    } else {
+                        p.estimated_lines_saved
+                    },
                 });
             }
         }
@@ -299,8 +309,16 @@ impl<'a, S: IWorkspaceScanner, K: ISweepStore> SuiteSweeper<'a, S, K> {
             applied_proposals: if rolled_back { Vec::new() } else { applied_ids },
             skipped_proposals: skipped,
             files_modified: if rolled_back { 0 } else { files_modified },
-            measured_tests_removed: if rolled_back { 0 } else { measured_tests_removed },
-            measured_lines_removed: if rolled_back { 0 } else { measured_lines_removed },
+            measured_tests_removed: if rolled_back {
+                0
+            } else {
+                measured_tests_removed
+            },
+            measured_lines_removed: if rolled_back {
+                0
+            } else {
+                measured_lines_removed
+            },
             verification_status,
             verification_detail,
             rolled_back,
@@ -316,8 +334,11 @@ impl<'a, S: IWorkspaceScanner, K: ISweepStore> SuiteSweeper<'a, S, K> {
 
         let mut restored_paths = Vec::with_capacity(snapshot.files.len());
         for entry in &snapshot.files {
-            self.scanner
-                .write_file(&snapshot.root_dir, &entry.relative_path, &entry.original_content)?;
+            self.scanner.write_file(
+                &snapshot.root_dir,
+                &entry.relative_path,
+                &entry.original_content,
+            )?;
             restored_paths.push(entry.relative_path.clone());
         }
 
@@ -449,9 +470,11 @@ impl<'a, S: IWorkspaceScanner, K: ISweepStore> SuiteSweeper<'a, S, K> {
                 )
             };
             for imp in &analysis.imports {
-                if let Some(target) =
-                    resolve_workspace_import_target(&entry.relative_path, &imp.specifier, &known_files)
-                {
+                if let Some(target) = resolve_workspace_import_target(
+                    &entry.relative_path,
+                    &imp.specifier,
+                    &known_files,
+                ) {
                     if target != entry.relative_path {
                         test_file_blast_radius
                             .entry(target)

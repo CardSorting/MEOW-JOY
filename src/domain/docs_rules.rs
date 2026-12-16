@@ -153,7 +153,11 @@ pub fn evaluate_docs_sovereignty(
             {
                 continue;
             }
-            let no_anchor = trimmed.split('#').next().unwrap_or("").trim_end_matches('/');
+            let no_anchor = trimmed
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim_end_matches('/');
             if no_anchor.is_empty() {
                 continue;
             }

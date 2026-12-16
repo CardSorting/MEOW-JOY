@@ -85,7 +85,10 @@ pub fn infer_zone_from_path(relative_path: &str, config: &StabilityConfig) -> Op
 }
 
 pub fn suggest_zone_from_metrics(io_entropy: f64, logic_density: f64, extension: &str) -> Zone {
-    if matches!(extension, ".md" | ".html" | ".vue" | ".svelte" | ".tsx" | ".jsx") {
+    if matches!(
+        extension,
+        ".md" | ".html" | ".vue" | ".svelte" | ".tsx" | ".jsx"
+    ) {
         return Zone::Ui;
     }
     if io_entropy > 0.08 {

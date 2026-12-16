@@ -44,7 +44,10 @@ pub fn analyze_workspace_tests(input: SweepAnalysisInput<'_>) -> WorkspaceSweepR
             inventory.subprocess_test_count += 1;
         }
         *inventory.by_language.entry(t.language.clone()).or_insert(0) += 1;
-        *inventory.by_framework.entry(t.framework.clone()).or_insert(0) += 1;
+        *inventory
+            .by_framework
+            .entry(t.framework.clone())
+            .or_insert(0) += 1;
         *inventory
             .by_contract_boundary
             .entry(t.contract_boundary.as_str().to_string())
@@ -69,9 +72,10 @@ pub fn analyze_workspace_tests(input: SweepAnalysisInput<'_>) -> WorkspaceSweepR
                 "No assertion macros or expect() calls detected in test body; verify whether it protects a concrete invariant.".to_string(),
                 vec![format!("{}:{} ({})", t.file, t.line, t.name)],
             ));
-            test_class_overrides
-                .entry(t.test_id.clone())
-                .or_insert((TestValueClass::Improve, "Zero assertions detected".to_string()));
+            test_class_overrides.entry(t.test_id.clone()).or_insert((
+                TestValueClass::Improve,
+                "Zero assertions detected".to_string(),
+            ));
         }
 
         if t.mock_count >= 5 && t.assertion_count <= 1 {
@@ -87,9 +91,10 @@ pub fn analyze_workspace_tests(input: SweepAnalysisInput<'_>) -> WorkspaceSweepR
                 "Heavy mocking with minimal behavioral assertions can conceal real integration defects.".to_string(),
                 vec![format!("{}:{} ({})", t.file, t.line, t.name)],
             ));
-            test_class_overrides
-                .entry(t.test_id.clone())
-                .or_insert((TestValueClass::Improve, "Heavy mocking with minimal assertions".to_string()));
+            test_class_overrides.entry(t.test_id.clone()).or_insert((
+                TestValueClass::Improve,
+                "Heavy mocking with minimal assertions".to_string(),
+            ));
         }
 
         if !t.flakiness_signals.is_empty() {
@@ -121,7 +126,8 @@ pub fn analyze_workspace_tests(input: SweepAnalysisInput<'_>) -> WorkspaceSweepR
             helper,
             1,
             format!("Unused test helper module `{helper}` has 0 tests and 0 live importers"),
-            "Dead test utility adds maintenance overhead without protecting any test suite.".to_string(),
+            "Dead test utility adds maintenance overhead without protecting any test suite."
+                .to_string(),
             vec![helper.clone()],
         ));
     }
@@ -170,7 +176,11 @@ pub fn analyze_workspace_tests(input: SweepAnalysisInput<'_>) -> WorkspaceSweepR
 
             findings.push(make_finding(
                 SweepFindingKind::DuplicateImplementation,
-                if proposal.safe_to_auto_apply { "HIGH" } else { "MEDIUM" },
+                if proposal.safe_to_auto_apply {
+                    "HIGH"
+                } else {
+                    "MEDIUM"
+                },
                 &dup.file,
                 dup.line,
                 format!(
@@ -186,11 +196,15 @@ pub fn analyze_workspace_tests(input: SweepAnalysisInput<'_>) -> WorkspaceSweepR
 
             let cls = if proposal.safe_to_auto_apply {
                 TestValueClass::Consolidate
+            } else if proposal.action == TestValueClass::Retain {
+                TestValueClass::Retain
             } else {
                 TestValueClass::Investigate
             };
-            test_class_overrides
-                .insert(dup.test_id.clone(), (cls, proposal.preservation_notes.clone()));
+            test_class_overrides.insert(
+                dup.test_id.clone(),
+                (cls, proposal.preservation_notes.clone()),
+            );
             proposals.push(proposal);
         }
     }
@@ -258,7 +272,9 @@ pub fn analyze_workspace_tests(input: SweepAnalysisInput<'_>) -> WorkspaceSweepR
                 ],
             ));
 
-            if proposal.action == TestValueClass::Consolidate || proposal.action == TestValueClass::Investigate {
+            if proposal.action == TestValueClass::Consolidate
+                || proposal.action == TestValueClass::Investigate
+            {
                 test_class_overrides
                     .entry(candidate.test_id.clone())
                     .or_insert((proposal.action, proposal.preservation_notes.clone()));
@@ -270,16 +286,19 @@ pub fn analyze_workspace_tests(input: SweepAnalysisInput<'_>) -> WorkspaceSweepR
     // 5. Build classified test inventory
     let mut classified_tests = Vec::with_capacity(tests.len());
     for t in tests {
-        let (value_class, rationale) = test_class_overrides.get(&t.test_id).cloned().unwrap_or_else(|| {
-            (
-                TestValueClass::Retain,
-                format!(
-                    "Protects {} boundary ({} assertions)",
-                    t.contract_boundary.as_str(),
-                    t.assertion_count
-                ),
-            )
-        });
+        let (value_class, rationale) = test_class_overrides
+            .get(&t.test_id)
+            .cloned()
+            .unwrap_or_else(|| {
+                (
+                    TestValueClass::Retain,
+                    format!(
+                        "Protects {} boundary ({} assertions)",
+                        t.contract_boundary.as_str(),
+                        t.assertion_count
+                    ),
+                )
+            });
         *inventory
             .by_value_class
             .entry(format!("{value_class:?}").to_uppercase())
@@ -362,7 +381,10 @@ pub fn analyze_workspace_tests(input: SweepAnalysisInput<'_>) -> WorkspaceSweepR
                 .to_string(),
         );
     }
-    if proposals.iter().any(|p| !p.safe_to_auto_apply && p.status != "REJECTED_KNOWN") {
+    if proposals
+        .iter()
+        .any(|p| !p.safe_to_auto_apply && p.status != "REJECTED_KNOWN")
+    {
         remaining_uncertainty.push(
             "One or more overlapping test proposals span distinct contract boundaries or contain unverified assertions and require human review before consolidation."
                 .to_string(),
@@ -402,8 +424,12 @@ fn build_consolidation_proposal(
     let proposal_id = format!("sw_{}", &blake3_hex(raw_id.as_bytes())[..12]);
 
     let same_boundary = primary.contract_boundary == candidate.contract_boundary;
-    let primary_asserts: HashSet<&str> =
-        primary.assertion_signatures.iter().map(|s| s.as_str()).collect();
+    let literal_parity = primary.literal_fingerprint == candidate.literal_fingerprint;
+    let primary_asserts: HashSet<&str> = primary
+        .assertion_signatures
+        .iter()
+        .map(|s| s.as_str())
+        .collect();
     let cand_asserts: HashSet<&str> = candidate
         .assertion_signatures
         .iter()
@@ -417,7 +443,7 @@ fn build_consolidation_proposal(
         .filter(|s| primary_asserts.contains(s.as_str()))
         .cloned()
         .collect();
-    let potentially_lost_guarantees: Vec<String> = if is_exact_structural_clone {
+    let mut potentially_lost_guarantees: Vec<String> = if is_exact_structural_clone {
         Vec::new()
     } else {
         cand_asserts
@@ -425,6 +451,11 @@ fn build_consolidation_proposal(
             .map(|s| (*s).to_string())
             .collect()
     };
+    if is_exact_structural_clone && !literal_parity {
+        potentially_lost_guarantees.push(
+            "Distinct literal inputs/assertions (different fixture paths, payloads, or expected constants) detected despite shared test template structure.".to_string(),
+        );
+    }
 
     let blast_files = test_file_blast_radius
         .get(&candidate.file)
@@ -433,15 +464,21 @@ fn build_consolidation_proposal(
     let ci_coupled = ci_referenced_paths.contains(&candidate.file);
 
     // HARD PRESERVATION RULE: Never auto-apply across different contract boundaries,
+    // never auto-apply when literal fingerprints diverge (distinct fixtures/expected values),
     // never auto-apply when any unique assertion could be lost, never auto-apply on CI-coupled
     // or non-zero-blast-radius shared files, and never auto-apply shell harnesses automatically.
-    let contract_preserved = same_boundary && potentially_lost_guarantees.is_empty();
+    let contract_preserved =
+        same_boundary && literal_parity && potentially_lost_guarantees.is_empty();
     let removable_span_valid = candidate.end_byte > candidate.start_byte
         && candidate.language == primary.language
-        && matches!(candidate.language.as_str(), "rust" | "typescript" | "javascript" | "python" | "go")
+        && matches!(
+            candidate.language.as_str(),
+            "rust" | "typescript" | "javascript" | "python" | "go"
+        )
         && candidate.name != "<module-level>";
 
     let safe_to_auto_apply = is_exact_structural_clone
+        && literal_parity
         && contract_preserved
         && removable_span_valid
         && blast_files.is_empty()
@@ -466,6 +503,15 @@ fn build_consolidation_proposal(
                 candidate.contract_boundary.as_str(),
                 primary.name,
                 primary.contract_boundary.as_str()
+            ),
+        )
+    } else if is_exact_structural_clone && !literal_parity {
+        (
+            TestValueClass::Retain,
+            "LOW".to_string(),
+            format!(
+                "PRESERVED DISTINCT TEST LITERALS: `{}` and `{}` share structural template ({tag}), but their literal fingerprint differs (distinct fixtures, payloads, or expected constants) — retain separately or parameterize explicitly.",
+                candidate.name, primary.name
             ),
         )
     } else if !potentially_lost_guarantees.is_empty() {

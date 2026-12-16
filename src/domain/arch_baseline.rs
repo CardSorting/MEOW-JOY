@@ -8,16 +8,18 @@ use crate::domain::arch_models::{
     SubsystemProfile, WorkspaceBaselineMetrics,
 };
 use crate::domain::arch_responsibility::{
-    build_responsibility_map, compute_distribution, derive_subsystem_name,
-    detect_subsystem_cycles, index_tests_by_subject, stated_purpose_for_zone,
+    build_responsibility_map, compute_distribution, derive_subsystem_name, detect_subsystem_cycles,
+    index_tests_by_subject, stated_purpose_for_zone,
 };
-use crate::domain::graph_metrics::{compute_blast_radius, detect_graph_cycles, CsrGraph};
+use crate::domain::graph_metrics::{CsrGraph, compute_blast_radius, detect_graph_cycles};
 use crate::domain::joy_rules::{infer_zone_from_path, suggest_zone_from_metrics};
 use crate::domain::models::{StabilityConfig, Zone};
 use crate::domain::rot_rules::ResolvedEdge;
 use crate::plumbing::arch_types::{ExtractedFunction, ExtractedType};
 use crate::plumbing::code_types::FileAnalysis;
-use crate::plumbing::path_utils::{is_test_file_path, normalize_slashes, resolve_workspace_import_target};
+use crate::plumbing::path_utils::{
+    is_test_file_path, normalize_slashes, resolve_workspace_import_target,
+};
 use crate::plumbing::test_extractor::ExtractedTestCase;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -93,19 +95,27 @@ pub fn build_inventory(
 
         let mut seen_targets: FxHashSet<usize> = FxHashSet::default();
         for imp in &a.imports {
-            let resolved = resolve_workspace_import_target(&a.relative_path, &imp.specifier, &known_owned)
-                .or_else(|| {
-                    if a.relative_path == "src/main.rs" && imp.specifier.contains("::") && !imp.specifier.starts_with("std::") {
-                        let rest = imp.specifier.split_once("::").map(|(_, r)| format!("crate::{r}"))?;
-                        resolve_workspace_import_target(&a.relative_path, &rest, &known_owned)
-                    } else {
-                        None
-                    }
-                });
+            let resolved =
+                resolve_workspace_import_target(&a.relative_path, &imp.specifier, &known_owned)
+                    .or_else(|| {
+                        if a.relative_path == "src/main.rs"
+                            && imp.specifier.contains("::")
+                            && !imp.specifier.starts_with("std::")
+                        {
+                            let rest = imp
+                                .specifier
+                                .split_once("::")
+                                .map(|(_, r)| format!("crate::{r}"))?;
+                            resolve_workspace_import_target(&a.relative_path, &rest, &known_owned)
+                        } else {
+                            None
+                        }
+                    });
             if let Some(target_path) = resolved {
                 if let Some(&target_idx) = path_to_idx.get(target_path.as_str()) {
                     if target_idx != i {
-                        if !imp.is_type_only && !imp.is_mod_decl && seen_targets.insert(target_idx) {
+                        if !imp.is_type_only && !imp.is_mod_decl && seen_targets.insert(target_idx)
+                        {
                             raw_edges.push((i as u32, target_idx as u32));
                         }
                         resolved_edges.push(ResolvedEdge {
@@ -160,8 +170,20 @@ pub fn build_inventory(
         .map(|i| compute_blast_radius(&graph, i as u32))
         .collect();
     let tests_by_file = index_tests_by_subject(analyses, tests);
-    let functions = build_function_profiles(analyses, &file_to_subsystem, &path_to_idx, &graph, &tests_by_file);
-    let classes = build_class_profiles(analyses, &file_to_subsystem, &graph, &blast_radius_by_file, &functions);
+    let functions = build_function_profiles(
+        analyses,
+        &file_to_subsystem,
+        &path_to_idx,
+        &graph,
+        &tests_by_file,
+    );
+    let classes = build_class_profiles(
+        analyses,
+        &file_to_subsystem,
+        &graph,
+        &blast_radius_by_file,
+        &functions,
+    );
     let states = build_state_inventory(analyses, &file_to_subsystem);
     let mut subsystems = build_subsystem_profiles(
         analyses,
@@ -239,9 +261,14 @@ fn normalize_external_pkg(spec: &str) -> String {
 }
 
 fn can_reach_within_2_hops(graph: &CsrGraph, from: usize, to: usize) -> bool {
-    if from == to { return true; }
+    if from == to {
+        return true;
+    }
     let out = graph.out_neighbors(from as u32);
-    out.contains(&(to as u32)) || out.iter().any(|&mid| graph.out_neighbors(mid).contains(&(to as u32)))
+    out.contains(&(to as u32))
+        || out
+            .iter()
+            .any(|&mid| graph.out_neighbors(mid).contains(&(to as u32)))
 }
 
 fn build_function_profiles(
@@ -262,9 +289,17 @@ fn build_function_profiles(
         for f in &a.arch.functions {
             let pidx = profiles.len();
             let qname = format!("{}:{}", a.relative_path, f.qualified_name);
-            name_to_qual.entry(f.name.clone()).or_default().push((pidx, fi, qname));
+            name_to_qual
+                .entry(f.name.clone())
+                .or_default()
+                .push((pidx, fi, qname));
             prof_file_idx.push(fi);
-            profiles.push(to_function_profile(f, &a.relative_path, &file_to_subsystem[fi], tests_by_subject));
+            profiles.push(to_function_profile(
+                f,
+                &a.relative_path,
+                &file_to_subsystem[fi],
+                tests_by_subject,
+            ));
         }
     }
 
@@ -277,7 +312,9 @@ fn build_function_profiles(
             if let Some(targets) = name_to_qual.get(callee) {
                 let reachable: Vec<(usize, &String)> = targets
                     .iter()
-                    .filter(|(t_pi, t_fi, _)| *t_pi != pi && can_reach_within_2_hops(graph, caller_fi, *t_fi))
+                    .filter(|(t_pi, t_fi, _)| {
+                        *t_pi != pi && can_reach_within_2_hops(graph, caller_fi, *t_fi)
+                    })
                     .map(|(t_pi, _, tid)| (*t_pi, tid))
                     .collect();
                 if reachable.len() <= 4 {
@@ -295,14 +332,17 @@ fn build_function_profiles(
 
     // Transitive test-contract propagation (2 hops along resolved call edges)
     for _ in 0..2 {
-        let snapshot: Vec<Vec<String>> = profiles.iter().map(|p| p.test_contracts.clone()).collect();
+        let snapshot: Vec<Vec<String>> =
+            profiles.iter().map(|p| p.test_contracts.clone()).collect();
         for (pi, callees) in callee_indices.iter().enumerate() {
             if snapshot[pi].is_empty() {
                 continue;
             }
             for &t_pi in callees {
                 for tc in snapshot[pi].iter().take(4) {
-                    if profiles[t_pi].test_contracts.len() < 8 && !profiles[t_pi].test_contracts.contains(tc) {
+                    if profiles[t_pi].test_contracts.len() < 8
+                        && !profiles[t_pi].test_contracts.contains(tc)
+                    {
                         profiles[t_pi].test_contracts.push(tc.clone());
                     }
                 }
@@ -319,19 +359,31 @@ fn build_function_profiles(
     for p in &mut profiles {
         let mut reasons = Vec::new();
         if p.cyclomatic_complexity >= cyc_p95 {
-            reasons.push(format!("cyclomatic={} (>=p95:{})", p.cyclomatic_complexity, cyc_p95));
+            reasons.push(format!(
+                "cyclomatic={} (>=p95:{})",
+                p.cyclomatic_complexity, cyc_p95
+            ));
         }
         if p.cognitive_complexity >= cog_p95 {
-            reasons.push(format!("cognitive={} (>=p95:{})", p.cognitive_complexity, cog_p95));
+            reasons.push(format!(
+                "cognitive={} (>=p95:{})",
+                p.cognitive_complexity, cog_p95
+            ));
         }
         if p.max_nesting_depth >= 6 && p.cyclomatic_complexity >= 12 {
-            reasons.push(format!("nesting={} (>=6) & cyc={}", p.max_nesting_depth, p.cyclomatic_complexity));
+            reasons.push(format!(
+                "nesting={} (>=6) & cyc={}",
+                p.max_nesting_depth, p.cyclomatic_complexity
+            ));
         }
         if p.param_count >= 8 {
             reasons.push(format!("params={} (>=8)", p.param_count));
         }
         if p.responsibility_tags.len() >= 5 {
-            reasons.push(format!("mixed_responsibilities={}", p.responsibility_tags.len()));
+            reasons.push(format!(
+                "mixed_responsibilities={}",
+                p.responsibility_tags.len()
+            ));
         }
         p.is_complexity_outlier = !reasons.is_empty();
         p.outlier_reasons = reasons;
@@ -341,7 +393,9 @@ fn build_function_profiles(
 }
 
 fn percentile(values: &[usize], pct: usize) -> usize {
-    if values.is_empty() { return 0; }
+    if values.is_empty() {
+        return 0;
+    }
     let mut sorted = values.to_vec();
     sorted.sort_unstable();
     sorted[((sorted.len() - 1) * pct) / 100]
@@ -418,7 +472,10 @@ fn build_class_profiles(
     let mut fn_by_owner: FxHashMap<(&str, &str), Vec<&FunctionProfile>> = FxHashMap::default();
     for f in functions {
         if let Some(owner) = &f.owner_class {
-            fn_by_owner.entry((f.file.as_str(), owner.as_str())).or_default().push(f);
+            fn_by_owner
+                .entry((f.file.as_str(), owner.as_str()))
+                .or_default()
+                .push(f);
         }
     }
 
@@ -448,7 +505,10 @@ fn build_class_profiles(
                 fan_out,
                 blast_radius,
                 &orchestrated_subsystems,
-                fn_by_owner.get(&(a.relative_path.as_str(), t.name.as_str())).map(|v| v.as_slice()).unwrap_or(&[]),
+                fn_by_owner
+                    .get(&(a.relative_path.as_str(), t.name.as_str()))
+                    .map(|v| v.as_slice())
+                    .unwrap_or(&[]),
             ));
         }
     }
@@ -511,11 +571,11 @@ fn to_class_profile(
         || t.name.ends_with("Adapter")
         || t.name.ends_with("Repository")
         || t.name.ends_with("Client"))
-        && families.iter().all(|f| matches!(f.as_str(), "storage_io" | "logic_control"));
-    let is_legitimate_orchestrator = has_orchestration_role
-        && t.mutable_fields.len() <= 2
-        && max_cyc < 60
-        && family_count <= 4;
+        && families
+            .iter()
+            .all(|f| matches!(f.as_str(), "storage_io" | "logic_control"));
+    let is_legitimate_orchestrator =
+        has_orchestration_role && t.mutable_fields.len() <= 2 && max_cyc < 60 && family_count <= 4;
     let is_dumping_ground = !is_legitimate_orchestrator
         && !is_cohesive_adapter
         && (family_count >= 4
@@ -577,7 +637,9 @@ fn orthogonal_responsibility_families(resps: &[String]) -> BTreeSet<String> {
 }
 
 fn resps_contains_only_coordination(resps: &[String]) -> bool {
-    resps.iter().all(|r| matches!(r.as_str(), "orchestration" | "validation" | "computation"))
+    resps
+        .iter()
+        .all(|r| matches!(r.as_str(), "orchestration" | "validation" | "computation"))
 }
 
 fn build_state_inventory(
@@ -695,9 +757,16 @@ fn build_subsystem_profiles(
             .unwrap_or(Zone::Core);
         let stated_purpose = stated_purpose_for_zone(dominant_zone, sub_name);
 
-        let sub_classes: Vec<&ClassProfile> = classes.iter().filter(|c| &c.subsystem == sub_name).collect();
-        let sub_funcs: Vec<&FunctionProfile> = functions.iter().filter(|f| &f.subsystem == sub_name).collect();
-        let sub_states: Vec<&StateInventoryEntry> = states.iter().filter(|s| &s.subsystem == sub_name).collect();
+        let sub_classes: Vec<&ClassProfile> = classes
+            .iter()
+            .filter(|c| &c.subsystem == sub_name)
+            .collect();
+        let sub_funcs: Vec<&FunctionProfile> = functions
+            .iter()
+            .filter(|f| &f.subsystem == sub_name)
+            .collect();
+        let sub_states: Vec<&StateInventoryEntry> =
+            states.iter().filter(|s| &s.subsystem == sub_name).collect();
 
         let mut observed_resps = BTreeSet::new();
         for f in &sub_funcs {
@@ -705,7 +774,8 @@ fn build_subsystem_profiles(
                 observed_resps.insert(r.clone());
             }
         }
-        let exceeds_intended_boundary = zone_boundary_exceeded(dominant_zone, &observed_resps, &sub_states);
+        let exceeds_intended_boundary =
+            zone_boundary_exceeded(dominant_zone, &observed_resps, &sub_states);
 
         let cyc_vals: Vec<usize> = sub_funcs.iter().map(|f| f.cyclomatic_complexity).collect();
         let outlier_count = sub_funcs.iter().filter(|f| f.is_complexity_outlier).count();
@@ -723,7 +793,10 @@ fn build_subsystem_profiles(
                 nesting_depth: f.max_nesting_depth,
                 line_count: f.line_count,
                 reason: if f.outlier_reasons.is_empty() {
-                    format!("cyclomatic={}, cognitive={}", f.cyclomatic_complexity, f.cognitive_complexity)
+                    format!(
+                        "cyclomatic={}, cognitive={}",
+                        f.cyclomatic_complexity, f.cognitive_complexity
+                    )
                 } else {
                     f.outlier_reasons.join("; ")
                 },
@@ -734,13 +807,30 @@ fn build_subsystem_profiles(
 
         let sub_test_cases = tests
             .iter()
-            .filter(|t| files.iter().any(|f| f == &t.file) || sub_funcs.iter().any(|fn_p| fn_p.test_contracts.iter().any(|tc| tc.starts_with(&t.file))))
+            .filter(|t| {
+                files.iter().any(|f| f == &t.file)
+                    || sub_funcs
+                        .iter()
+                        .any(|fn_p| fn_p.test_contracts.iter().any(|tc| tc.starts_with(&t.file)))
+            })
             .count();
-        let covered_funcs = sub_funcs.iter().filter(|f| !f.test_contracts.is_empty()).count();
-        let cov_ratio = if sub_funcs.is_empty() {
+        let public_funcs: Vec<_> = sub_funcs
+            .iter()
+            .filter(|f| f.visibility == "public")
+            .collect();
+        let cov_basis: Vec<_> = if public_funcs.is_empty() {
+            sub_funcs.iter().collect()
+        } else {
+            public_funcs
+        };
+        let covered_funcs = cov_basis
+            .iter()
+            .filter(|f| !f.test_contracts.is_empty())
+            .count();
+        let cov_ratio = if cov_basis.is_empty() {
             if test_file_count > 0 { 1.0 } else { 0.0 }
         } else {
-            (covered_funcs as f64 / sub_funcs.len() as f64 * 100.0).round() / 100.0
+            (covered_funcs as f64 / cov_basis.len() as f64 * 100.0).round() / 100.0
         };
 
         let persist_cache_count = sub_states

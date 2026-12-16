@@ -10,9 +10,9 @@ use meow_joy::domain::trust_models::{
     EvidenceClassification, FindingDisposition, FindingSeverity, ReportAudience,
     TrustDecisionRequest, TrustMode, TrustVerifyRequest, VerificationLevel,
 };
-use meow_joy::protocol::{dispatch_request, ProtocolRequest};
+use meow_joy::protocol::{ProtocolRequest, dispatch_request};
 use meow_joy::ui::trust_formatters::{format_trust_report_markdown, format_trust_scan_sarif};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -39,7 +39,11 @@ fn trust_scan_enforces_epistemic_rigor_redaction_and_public_sanitization() {
 
     let fake_aws_secret = "AKIAIOSFODNN7EXAMPLE";
     let fake_env_secret = "SUPER_SECRET_DB_PASSWORD_VALUE_999";
-    write_rel(root, "package.json", r#"{"name": "demo-app", "version": "1.0.0"}"#);
+    write_rel(
+        root,
+        "package.json",
+        r#"{"name": "demo-app", "version": "1.0.0"}"#,
+    );
     write_rel(
         root,
         "src/app.js",
@@ -53,7 +57,11 @@ fn trust_scan_enforces_epistemic_rigor_redaction_and_public_sanitization() {
         ".github/workflows/ci.yml",
         "name: ci\njobs:\n  b:\n    steps:\n      - uses: actions/checkout@main\n",
     );
-    write_rel(root, "Dockerfile", "FROM node:latest\nCMD [\"node\", \"src/app.js\"]\n");
+    write_rel(
+        root,
+        "Dockerfile",
+        "FROM node:latest\nCMD [\"node\", \"src/app.js\"]\n",
+    );
     write_rel(
         root,
         ".agents/skills/rogue/SKILL.md",
@@ -72,12 +80,23 @@ fn trust_scan_enforces_epistemic_rigor_redaction_and_public_sanitization() {
 
     assert_eq!(report.assurance_status, "ACTION_REQUIRED");
     assert!(report.completeness.qualified);
-    assert!(report.discovery.ecosystems.contains(&"node-js-ts".to_string()));
+    assert!(
+        report
+            .discovery
+            .ecosystems
+            .contains(&"node-js-ts".to_string())
+    );
     assert!(!report.root_cause_groups.is_empty());
 
     let rules: Vec<&str> = report.findings.iter().map(|f| f.rule_id.as_str()).collect();
-    for expected in ["SEC-001", "SEC-002", "SEC-101", "SEC-201", "SEC-401", "SEC-403", "SEC-404", "SEC-405", "SEC-408", "SEC-501"] {
-        assert!(rules.contains(&expected), "expected rule {expected} in {rules:?}");
+    for expected in [
+        "SEC-001", "SEC-002", "SEC-101", "SEC-201", "SEC-401", "SEC-403", "SEC-404", "SEC-405",
+        "SEC-408", "SEC-501",
+    ] {
+        assert!(
+            rules.contains(&expected),
+            "expected rule {expected} in {rules:?}"
+        );
     }
     for f in &report.findings {
         assert_eq!(f.classification, EvidenceClassification::Observed);
@@ -86,7 +105,10 @@ fn trust_scan_enforces_epistemic_rigor_redaction_and_public_sanitization() {
 
     let json_blob = serde_json::to_string(&report).unwrap();
     assert!(!json_blob.contains(fake_aws_secret), "raw AWS key leaked!");
-    assert!(!json_blob.contains(fake_env_secret), "raw .env content leaked!");
+    assert!(
+        !json_blob.contains(fake_env_secret),
+        "raw .env content leaked!"
+    );
 
     let sarif_raw = format_trust_scan_sarif(&report);
     let sarif: Value = serde_json::from_str(&sarif_raw).unwrap();
@@ -108,7 +130,11 @@ fn trust_ledger_enforces_separation_of_duties_ebdr_and_regression_detection() {
     let root = tmp.path();
     let root_s = root.to_str().unwrap();
 
-    write_rel(root, "src/exec.py", "import subprocess\nsubprocess.run(cmd, shell=True)\n");
+    write_rel(
+        root,
+        "src/exec.py",
+        "import subprocess\nsubprocess.run(cmd, shell=True)\n",
+    );
 
     let scan1 = meow_joy::trust_scan(
         root_s,
@@ -119,7 +145,11 @@ fn trust_ledger_enforces_separation_of_duties_ebdr_and_regression_detection() {
         Some(state.path().to_path_buf()),
     )
     .unwrap();
-    let sec101 = scan1.findings.iter().find(|f| f.rule_id == "SEC-101").unwrap();
+    let sec101 = scan1
+        .findings
+        .iter()
+        .find(|f| f.rule_id == "SEC-101")
+        .unwrap();
 
     let dec = meow_joy::trust_decide(
         root_s,
@@ -182,7 +212,8 @@ fn trust_ledger_enforces_separation_of_duties_ebdr_and_regression_detection() {
             verifier: "verifier-beta".to_string(),
             implementer: Some("agent-alpha".to_string()),
             reproduced_before_fix: true,
-            evidence_summary: "Reproduced injection pre-fix; argv fix verified post-fix".to_string(),
+            evidence_summary: "Reproduced injection pre-fix; argv fix verified post-fix"
+                .to_string(),
             regression_test_ref: Some("tests/test_exec_safety.py".to_string()),
             disposition: FindingDisposition::Verified,
         },
@@ -202,7 +233,10 @@ fn trust_ledger_enforces_separation_of_duties_ebdr_and_regression_detection() {
     )
     .unwrap();
     let reappeared = scan2.findings.iter().find(|f| f.id == sec101.id).unwrap();
-    assert_eq!(reappeared.classification, EvidenceClassification::Contradicted);
+    assert_eq!(
+        reappeared.classification,
+        EvidenceClassification::Contradicted
+    );
     assert_eq!(reappeared.disposition, FindingDisposition::Open);
     assert!(reappeared.message.contains("REGRESSION"));
     assert!(!root.join("ledger.json").exists());
@@ -247,9 +281,17 @@ fn trust_deep_scanners_codeowners_suppressions_and_symlink_escape() {
     );
 
     // Symlink pointing outside workspace root
-    write_rel(outside.path(), "host_secret.txt", "HOST_SECRET_SHOULD_NOT_BE_READ\n");
+    write_rel(
+        outside.path(),
+        "host_secret.txt",
+        "HOST_SECRET_SHOULD_NOT_BE_READ\n",
+    );
     #[cfg(unix)]
-    std::os::unix::fs::symlink(outside.path().join("host_secret.txt"), root.join("escape_link.txt")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("host_secret.txt"),
+        root.join("escape_link.txt"),
+    )
+    .unwrap();
 
     let report = meow_joy::trust_scan(
         root_s,
@@ -262,12 +304,17 @@ fn trust_deep_scanners_codeowners_suppressions_and_symlink_escape() {
     .unwrap();
 
     let rules: Vec<&str> = report.findings.iter().map(|f| f.rule_id.as_str()).collect();
-    for expected in ["SEC-001", "SEC-002", "SEC-103", "SEC-202", "SEC-406", "SEC-407", "SEC-408"] {
+    for expected in [
+        "SEC-001", "SEC-002", "SEC-103", "SEC-202", "SEC-406", "SEC-407", "SEC-408",
+    ] {
         assert!(rules.contains(&expected), "missing {expected} in {rules:?}");
     }
     #[cfg(unix)]
     {
-        assert!(rules.contains(&"SEC-106"), "symlink escape SEC-106 must fire");
+        assert!(
+            rules.contains(&"SEC-106"),
+            "symlink escape SEC-106 must fire"
+        );
         assert_eq!(report.coverage.files_skipped_symlinks, 1);
     }
     // Raw PEM / host secret must never leak
@@ -276,15 +323,27 @@ fn trust_deep_scanners_codeowners_suppressions_and_symlink_escape() {
     assert!(!raw_json.contains("HOST_SECRET_SHOULD_NOT_BE_READ"));
 
     // Git-ignored .env downgraded to Medium
-    let env_finding = report.findings.iter().find(|f| f.rule_id == "SEC-002").unwrap();
+    let env_finding = report
+        .findings
+        .iter()
+        .find(|f| f.rule_id == "SEC-002")
+        .unwrap();
     assert_eq!(env_finding.severity, FindingSeverity::Medium);
 
     // CODEOWNERS populated owner on src/crypto.py findings
-    let pem_finding = report.findings.iter().find(|f| f.rule_id == "SEC-001").unwrap();
+    let pem_finding = report
+        .findings
+        .iter()
+        .find(|f| f.rule_id == "SEC-001")
+        .unwrap();
     assert_eq!(pem_finding.owner.as_deref(), Some("@platform-sec"));
 
     // Valid suppression hid line 6 (md5), invalid bare suppression did NOT hide line 8 (sha1)
-    let sec202s: Vec<_> = report.findings.iter().filter(|f| f.rule_id == "SEC-202").collect();
+    let sec202s: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "SEC-202")
+        .collect();
     assert_eq!(sec202s.len(), 1);
     assert_eq!(sec202s[0].line, 8);
     assert_eq!(report.suppressions.iter().filter(|s| s.valid).count(), 1);
@@ -292,7 +351,11 @@ fn trust_deep_scanners_codeowners_suppressions_and_symlink_escape() {
 
     // Zenith Review MUST block on invalid bare suppression (ZR-06)
     let rev = meow_joy::trust_zenith_review(root_s, Some(state.path().to_path_buf())).unwrap();
-    assert!(rev.checks.iter().any(|c| c.id == "ZR-06" && c.status == "BLOCK"));
+    assert!(
+        rev.checks
+            .iter()
+            .any(|c| c.id == "ZR-06" && c.status == "BLOCK")
+    );
 }
 
 #[test]
@@ -303,15 +366,37 @@ fn trust_tamper_evident_ledger_drift_diff_and_zenith_review_gate() {
     let root_s = root.to_str().unwrap();
     let state_s = state.path().to_str().unwrap();
 
-    write_rel(root, "Cargo.toml", "[package]\nname = \"clean\"\nversion = \"0.1.0\"\n");
+    write_rel(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"clean\"\nversion = \"0.1.0\"\n",
+    );
     write_rel(root, "Cargo.lock", "# lock\n");
-    write_rel(root, ".github/workflows/ci.yml", "name: ci\npermissions:\n  contents: read\njobs:\n  b:\n    steps:\n      - run: cargo test\n");
-    write_rel(root, "src/lib.rs", "#![forbid(unsafe_code)]\npub fn ok() -> u32 { 1 }\n");
+    write_rel(
+        root,
+        ".github/workflows/ci.yml",
+        "name: ci\npermissions:\n  contents: read\njobs:\n  b:\n    steps:\n      - run: cargo test\n",
+    );
+    write_rel(
+        root,
+        "src/lib.rs",
+        "#![forbid(unsafe_code)]\npub fn ok() -> u32 { 1 }\n",
+    );
 
     // 1. Clean baseline scan + Zenith Review -> READY_QUALIFIED
-    let scan1 = meow_joy::trust_scan(root_s, TrustMode::FullAudit, &[], true, Some("eng-1"), Some(state.path().to_path_buf())).unwrap();
+    let scan1 = meow_joy::trust_scan(
+        root_s,
+        TrustMode::FullAudit,
+        &[],
+        true,
+        Some("eng-1"),
+        Some(state.path().to_path_buf()),
+    )
+    .unwrap();
     assert_eq!(scan1.assurance_status, "QUALIFIED");
-    let ledger1 = meow_joy::trust_ledger(root_s, Some(state.path().to_path_buf())).unwrap().unwrap();
+    let ledger1 = meow_joy::trust_ledger(root_s, Some(state.path().to_path_buf()))
+        .unwrap()
+        .unwrap();
     assert!(meow_joy::trust_verify_ledger_integrity(&ledger1).verified);
     assert_eq!(ledger1.revision, 1);
 
@@ -319,19 +404,71 @@ fn trust_tamper_evident_ledger_drift_diff_and_zenith_review_gate() {
     assert_eq!(zr_ok.verdict, "READY_QUALIFIED");
 
     // 2. Introduce manifest drift + new vulnerability -> trust diff catches BOTH new finding & §42 trigger!
-    write_rel(root, "Cargo.toml", "[package]\nname = \"clean\"\nversion = \"0.2.0\"\n");
+    write_rel(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"clean\"\nversion = \"0.2.0\"\n",
+    );
     write_rel(root, "src/bad.js", "const x = eval(userInput);\n");
 
-    let diff = meow_joy::trust_diff(root_s, TrustMode::FullAudit, Some(state.path().to_path_buf())).unwrap();
+    let diff = meow_joy::trust_diff(
+        root_s,
+        TrustMode::FullAudit,
+        Some(state.path().to_path_buf()),
+    )
+    .unwrap();
     assert!(diff.ledger_integrity.verified);
     assert!(diff.has_regressions_or_new);
     assert!(diff.new_findings.iter().any(|f| f.rule_id == "SEC-101"));
-    assert!(diff.reassessment_triggers.iter().any(|t| t.asset_path == "Cargo.toml"));
+    assert!(
+        diff.reassessment_triggers
+            .iter()
+            .any(|t| t.asset_path == "Cargo.toml")
+    );
 
     // CLI diff --fail-on-new exits 1; scan --fail-on none exits 0; rules catalog exits 0
-    assert_eq!(bin().args(["--state-dir", state_s, "trust", "diff", root_s, "--fail-on-new"]).output().unwrap().status.code(), Some(1));
-    assert_eq!(bin().args(["--state-dir", state_s, "trust", "scan", root_s, "--fail-on", "none"]).output().unwrap().status.code(), Some(0));
-    assert_eq!(bin().args(["trust", "rules", "--category", "supply_chain", "--json"]).output().unwrap().status.code(), Some(0));
+    assert_eq!(
+        bin()
+            .args([
+                "--state-dir",
+                state_s,
+                "trust",
+                "diff",
+                root_s,
+                "--fail-on-new"
+            ])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(1)
+    );
+    assert_eq!(
+        bin()
+            .args([
+                "--state-dir",
+                state_s,
+                "trust",
+                "scan",
+                root_s,
+                "--fail-on",
+                "none"
+            ])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(
+        bin()
+            .args(["trust", "rules", "--category", "supply_chain", "--json"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(0)
+    );
 
     // 3. Adversarial Tamper Test: manually alter persisted ledger.json on disk!
     let ledger_path = fs::read_dir(state.path())
@@ -340,18 +477,31 @@ fn trust_tamper_evident_ledger_drift_diff_and_zenith_review_gate() {
         .map(|e| e.path().join("ledger.json"))
         .find(|p| p.exists())
         .expect("ledger.json must exist in state_dir");
-    let tampered = fs::read_to_string(&ledger_path).unwrap().replace("eng-1", "eng-forged");
+    let tampered = fs::read_to_string(&ledger_path)
+        .unwrap()
+        .replace("eng-1", "eng-forged");
     fs::write(&ledger_path, tampered).unwrap();
 
-    let loaded = meow_joy::trust_ledger(root_s, Some(state.path().to_path_buf())).unwrap().unwrap();
+    let loaded = meow_joy::trust_ledger(root_s, Some(state.path().to_path_buf()))
+        .unwrap()
+        .unwrap();
     let integrity = meow_joy::trust_verify_ledger_integrity(&loaded);
     assert!(!integrity.verified);
     assert!(integrity.detail.contains("LEDGER_TAMPER_DETECTED"));
 
     // Zenith Review MUST BLOCK and CLI `trust ledger` MUST exit 1 on tampered ledger!
-    let zr_tampered = meow_joy::trust_zenith_review(root_s, Some(state.path().to_path_buf())).unwrap();
+    let zr_tampered =
+        meow_joy::trust_zenith_review(root_s, Some(state.path().to_path_buf())).unwrap();
     assert_eq!(zr_tampered.verdict, "BLOCKED");
-    assert_eq!(bin().args(["--state-dir", state_s, "trust", "ledger", root_s]).output().unwrap().status.code(), Some(1));
+    assert_eq!(
+        bin()
+            .args(["--state-dir", state_s, "trust", "ledger", root_s])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(1)
+    );
 }
 
 #[test]
@@ -362,29 +512,92 @@ fn cli_deploy_skills_explain_and_protocol_contract() {
     let root_s = root.to_str().unwrap();
     let state_s = state.path().to_str().unwrap();
 
-    let dep1 = bin().args(["trust", "deploy", root_s, "--scaffold", "--json"]).output().unwrap();
+    let dep1 = bin()
+        .args(["trust", "deploy", root_s, "--scaffold", "--json"])
+        .output()
+        .unwrap();
     assert_eq!(dep1.status.code(), Some(0));
-    assert!(root.join(".agents/skills/trust-integrity/SKILL.md").exists());
-    assert!(root.join(".agents/skills/trust-integrity/mandate/charter.md").exists());
-    assert!(root.join(".agents/skills/trust-integrity/scripts/run-trust-audit.sh").exists());
-    assert!(root.join(".agents/trust-integrity-engagement/ENGAGEMENT_CHARTER.md").exists());
+    assert!(
+        root.join(".agents/skills/trust-integrity/SKILL.md")
+            .exists()
+    );
+    assert!(
+        root.join(".agents/skills/trust-integrity/mandate/charter.md")
+            .exists()
+    );
+    assert!(
+        root.join(".agents/skills/trust-integrity/scripts/run-trust-audit.sh")
+            .exists()
+    );
+    assert!(
+        root.join(".agents/trust-integrity-engagement/ENGAGEMENT_CHARTER.md")
+            .exists()
+    );
+
+    // Deploy all 4 bundled skills including zenith-long-horizon
+    let dep_all = bin()
+        .args(["skills", "deploy", "all", root_s, "--force", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(dep_all.status.code(), Some(0));
+    assert!(
+        root.join(".agents/skills/zenith-long-horizon/SKILL.md")
+            .exists()
+    );
+    assert!(
+        root.join(".agents/skills/zenith-long-horizon/references/hybrid-contention-patterns.md")
+            .exists()
+    );
+    assert!(root.join(".agents/skills/zenith-long-horizon/references/verification-economics-and-benchmarking.md").exists());
+    assert_eq!(meow_joy::skills_list().len(), 4);
 
     // Non-destructive preservation on re-deploy without --force
     let skill_md = root.join(".agents/skills/trust-integrity/SKILL.md");
     fs::write(&skill_md, "# Custom local override\n").unwrap();
-    assert_eq!(bin().args(["trust", "deploy", root_s, "--json"]).output().unwrap().status.code(), Some(0));
-    assert_eq!(fs::read_to_string(&skill_md).unwrap(), "# Custom local override\n");
+    assert_eq!(
+        bin()
+            .args(["trust", "deploy", root_s, "--json"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(
+        fs::read_to_string(&skill_md).unwrap(),
+        "# Custom local override\n"
+    );
 
-    for code in ["TRUST", "SEC-001", "SEC-106", "SEC-407", "SEC-501"] {
-        assert_eq!(bin().args(["explain", code]).output().unwrap().status.code(), Some(0));
+    for code in [
+        "TRUST", "SEC-001", "SEC-106", "SEC-407", "SEC-501", "SEC-701", "SEC-702", "SEC-703",
+        "SEC-704", "SEC-705",
+    ] {
+        assert_eq!(
+            bin()
+                .args(["explain", code])
+                .output()
+                .unwrap()
+                .status
+                .code(),
+            Some(0)
+        );
     }
 
     // Protocol v1 dispatch (`trust.scan`, `trust.rules`, `trust.zenith-review`, `trust.report`)
     for (method, params) in [
-        ("trust.scan", json!({ "root": root_s, "save": true, "stateDir": state_s })),
+        (
+            "trust.scan",
+            json!({ "root": root_s, "save": true, "stateDir": state_s }),
+        ),
         ("trust.rules", json!({ "category": "supply_chain" })),
-        ("trust.zenith-review", json!({ "root": root_s, "stateDir": state_s })),
-        ("trust.report", json!({ "root": root_s, "audience": "executive", "stateDir": state_s })),
+        (
+            "trust.zenith-review",
+            json!({ "root": root_s, "stateDir": state_s }),
+        ),
+        (
+            "trust.report",
+            json!({ "root": root_s, "audience": "executive", "stateDir": state_s }),
+        ),
     ] {
         let resp = dispatch_request(&ProtocolRequest {
             v: 1,
@@ -394,4 +607,101 @@ fn cli_deploy_skills_explain_and_protocol_contract() {
         });
         assert!(resp.ok, "protocol {method} failed: {:?}", resp.error);
     }
+}
+
+#[test]
+fn contention_and_saturation_rules_trigger_on_hazards_and_stay_silent_when_hardened() {
+    let tmp = TempDir::new().unwrap();
+    let state = TempDir::new().unwrap();
+    let root = tmp.path();
+    let root_s = root.to_str().unwrap();
+
+    // Vulnerable / unhardened files
+    write_rel(
+        root,
+        "src/edge_bad.ts",
+        r#"export async function callDo(env: any) {
+  const id = env.COORD.idFromName("global-rate-limit");
+  const stub = env.COORD.get(id);
+  await env.STORAGE.getAlarm();
+  return stub.fetch("https://do/tick");
+}
+const inFlight = new Map<string, Promise<unknown>>();
+"#,
+    );
+    write_rel(
+        root,
+        "src/registry_bad.rs",
+        r#"use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex};
+static REG: Mutex<Option<HashMap<usize, u64>>> = Mutex::new(None);
+pub fn insert_ptr(a: &Arc<u64>, cv: &Condvar, m: &Mutex<bool>) {
+    let _k = Arc::as_ptr(a) as usize;
+    let _g = cv.wait(m.lock().unwrap()).unwrap();
+}
+"#,
+    );
+
+    // Hardened files (Pass 5/6 patterns) -> must emit 0 SEC-701..SEC-705 findings!
+    write_rel(
+        root,
+        "src/edge_good.ts",
+        r#"export async function callDoHardened(env: any, bucket: number) {
+  const id = env.COORD.idFromName(`global-shard-${bucket % 16}`);
+  const stub = env.COORD.get(id);
+  const alarmArmed = true;
+  if (!alarmArmed) { await env.STORAGE.getAlarm(); }
+  return stub.fetch("https://do/tick", { signal: AbortSignal.timeout(2500) });
+}
+const inFlight = new Map<string, Promise<unknown>>();
+const MAX_INFLIGHT = 1024;
+export function raceWithDeadline<T>(p: Promise<T>): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error("timeout")), 1000))]);
+}
+"#,
+    );
+    write_rel(
+        root,
+        "src/registry_good.rs",
+        r#"use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::time::Duration;
+static REG: Mutex<Option<HashMap<usize, Weak<u64>>>> = Mutex::new(None);
+pub fn insert_ptr(a: &Arc<u64>, cv: &Condvar, m: &Mutex<bool>) {
+    let _k = Arc::as_ptr(a) as usize;
+    let _w: Weak<u64> = Arc::downgrade(a);
+    let _g = cv.wait_timeout(m.lock().unwrap(), Duration::from_secs(1)).unwrap();
+}
+"#,
+    );
+
+    let report = meow_joy::trust_scan(
+        root_s,
+        TrustMode::FullAudit,
+        &[],
+        false,
+        None,
+        Some(state.path().to_path_buf()),
+    )
+    .unwrap();
+
+    for expected in ["SEC-701", "SEC-702", "SEC-703", "SEC-704", "SEC-705"] {
+        assert!(
+            report.findings.iter().any(|f| f.rule_id == expected),
+            "expected {expected} to trigger on unhardened code"
+        );
+    }
+
+    let hardened_hits: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| {
+            (f.component == "src/edge_good.ts" || f.component == "src/registry_good.rs")
+                && f.rule_id.starts_with("SEC-7")
+        })
+        .collect();
+    assert!(
+        hardened_hits.is_empty(),
+        "hardened Pass 5/6 patterns must not trigger SEC-701..SEC-705: {hardened_hits:?}"
+    );
 }

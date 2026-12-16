@@ -3,6 +3,7 @@
 //! and grounded prompt synthesizer ("Show, Less Tell").
 //! Hard Invariant: 0% I/O. Imports only from `crate::plumbing` and `std`/`serde`.
 
+use crate::plumbing::rot_healer::blake3_hex;
 pub use crate::plumbing::visual_svg::{
     ArenaCard, KpiCard, LanePanel, ScoreboardRow, VisualPlateKind, VisualPlateSpec, VisualTheme,
     render_mermaid_fallback, render_svg_plate,
@@ -13,7 +14,6 @@ pub use crate::plumbing::visual_types::{
     apply_version_to_filename, default_visual_version, extract_doc_version_header,
     split_versioned_filename,
 };
-use crate::plumbing::rot_healer::blake3_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -73,14 +73,20 @@ pub struct VisualRenderReport {
 
 pub fn default_fallback_ladder() -> Vec<String> {
     vec![
-        "tier1:image-generator (sequential, max 1-2 in-flight, visual QA via read_file)".to_string(),
+        "tier1:image-generator (sequential, max 1-2 in-flight, visual QA via read_file)"
+            .to_string(),
         "tier2:meow-joy-visual-svg (deterministic 16:9 zero-dependency SVG plates)".to_string(),
         "tier3:generative-ui (interactive HTML/Tailwind/SVG widget when in chat)".to_string(),
         "tier4:verified-mermaid (strictly quoted supported Mermaid blocks)".to_string(),
     ]
 }
 
-fn extract_line_images(rel: &str, line_idx: usize, raw_line: &str, missing_alt: &mut Vec<String>) -> usize {
+fn extract_line_images(
+    rel: &str,
+    line_idx: usize,
+    raw_line: &str,
+    missing_alt: &mut Vec<String>,
+) -> usize {
     let bytes = raw_line.as_bytes();
     let mut found = 0usize;
     let mut i = 0usize;
@@ -265,7 +271,14 @@ fn build_overview_plate(
         subtitle: format!(
             "{markdown_files_scanned} Markdown Docs · {links_checked} Verified Links · Show, Less Tell"
         ),
-        badge: Some(if docs_passed { "DOCS PASS" } else { "NEEDS FIX" }.to_string()),
+        badge: Some(
+            if docs_passed {
+                "DOCS PASS"
+            } else {
+                "NEEDS FIX"
+            }
+            .to_string(),
+        ),
         badge_sublabel: Some(format!(
             "{} visuals · {} mermaid",
             readiness.visual_assets_found, readiness.mermaid_blocks_found
@@ -456,7 +469,9 @@ pub fn synthesize_image_generator_prompt(spec: &VisualPlateSpec) -> String {
             }
         }
     }
-    prompt.push_str("Verify every label and number is accurately spelled with zero overlapping text.");
+    prompt.push_str(
+        "Verify every label and number is accurately spelled with zero overlapping text.",
+    );
     prompt
 }
 
@@ -474,8 +489,17 @@ pub fn render_visual_guide_markdown(
         "<!-- [LAYER: UI] -->\n<!-- [DOC-VERSION: {ver_tag}] -->\n# Visual Documentation Guide ({ver_tag})\n\n"
     );
     for (idx, (spec, fname)) in specs.iter().zip(relative_filenames.iter()).enumerate() {
-        md.push_str(&format!("## {} · {} (`{}`)\n\n", idx + 1, spec.title, spec.version));
-        md.push_str(&format!("![Plate {} — {}](./{fname})\n\n", idx + 1, spec.title));
+        md.push_str(&format!(
+            "## {} · {} (`{}`)\n\n",
+            idx + 1,
+            spec.title,
+            spec.version
+        ));
+        md.push_str(&format!(
+            "![Plate {} — {}](./{fname})\n\n",
+            idx + 1,
+            spec.title
+        ));
         md.push_str(&format!("{}\n\n", spec.takeaway));
     }
     md

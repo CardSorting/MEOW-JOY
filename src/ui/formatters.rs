@@ -89,7 +89,10 @@ pub fn format_compact_report(report: &AuditReport) -> String {
             Severity::Warning => "W",
             Severity::Info => "I",
         };
-        lines.push(format!("{level} {} {}:{} {}", d.code, d.file, d.line, d.message));
+        lines.push(format!(
+            "{level} {} {}:{} {}",
+            d.code, d.file, d.line, d.message
+        ));
     }
     if lines.is_empty() {
         format!(
@@ -132,7 +135,13 @@ pub fn format_rot_report(report: &AuditReport) -> String {
                 "  - [{}] {} file(s): {}\n",
                 island.kind,
                 island.size,
-                island.files.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+                island
+                    .files
+                    .iter()
+                    .take(5)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ));
         }
     }
@@ -142,10 +151,7 @@ pub fn format_rot_report(report: &AuditReport) -> String {
 pub fn format_doctor_report(report: &AuditReport) -> String {
     let d = &report.doctor;
     let mut out = String::new();
-    out.push_str(&format!(
-        "MEOW-JOY StabilityDoctor — {}\n",
-        report.root_dir
-    ));
+    out.push_str(&format!("MEOW-JOY StabilityDoctor — {}\n", report.root_dir));
     out.push_str(&format!(
         "Gini Hubbiness: {:.3} | Structural Entropy: {:.3} | Cycles: {} | Articulation Bridges: {}\n",
         d.gini_coefficient,
@@ -425,7 +431,11 @@ pub fn format_docs_check_report(r: &DocsCheckReport) -> String {
         };
         let mut ok_line = format!(
             "MEOW-JOY docs-check OK — {} required docs{}, {} markdown files (100% [LAYER] tagged), {} relative links verified ({:.1}ms)\n",
-            r.required_docs_checked, tax_str, r.markdown_files_scanned, r.links_checked, r.duration_ms
+            r.required_docs_checked,
+            tax_str,
+            r.markdown_files_scanned,
+            r.links_checked,
+            r.duration_ms
         );
         let vr = &r.visual_readiness;
         if vr.visual_trigger_ready {
@@ -446,12 +456,17 @@ pub fn format_docs_check_report(r: &DocsCheckReport) -> String {
         }
         return ok_line;
     }
-    let mut out = format!("MEOW-JOY docs-check FAILED — {} ({:.1}ms)\n", r.root_dir, r.duration_ms);
+    let mut out = format!(
+        "MEOW-JOY docs-check FAILED — {} ({:.1}ms)\n",
+        r.root_dir, r.duration_ms
+    );
     for m in &r.missing_docs {
         out.push_str(&format!("  [MISSING DOC]     {m}\n"));
     }
     for h in &r.missing_headers {
-        out.push_str(&format!("  [MISSING HEADER]  {h} (expected <!-- [LAYER: <ZONE>] -->)\n"));
+        out.push_str(&format!(
+            "  [MISSING HEADER]  {h} (expected <!-- [LAYER: <ZONE>] -->)\n"
+        ));
     }
     for s in &r.missing_sections {
         out.push_str(&format!("  [SECTION/LINK]    {s}\n"));

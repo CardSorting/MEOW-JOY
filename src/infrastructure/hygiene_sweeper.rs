@@ -16,7 +16,7 @@ use crate::infrastructure::hygiene_ops::{
 };
 use crate::infrastructure::hygiene_surgical::surgical_rust_target_pass;
 use crate::plumbing::hygiene_utils::{format_bytes_human, is_schedule_interval_elapsed};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -175,7 +175,8 @@ impl WorkspaceHygieneSweeper {
                             removed_items.push(item);
                         } else {
                             item.action = HygieneCandidateAction::SkipFresh;
-                            item.reason = "Warm Rust cache required no surgical pruning".to_string();
+                            item.reason =
+                                "Warm Rust cache required no surgical pruning".to_string();
                             skipped_items.push(item);
                         }
                     }
@@ -270,9 +271,8 @@ impl WorkspaceHygieneSweeper {
         } else {
             ledger.last_sweep_at_ms = finished_ms;
             ledger.last_reclaimed_bytes = reclaimed_bytes;
-            ledger.total_reclaimed_bytes = ledger
-                .total_reclaimed_bytes
-                .saturating_add(reclaimed_bytes);
+            ledger.total_reclaimed_bytes =
+                ledger.total_reclaimed_bytes.saturating_add(reclaimed_bytes);
             ledger.sweep_count = ledger.sweep_count.saturating_add(1);
             ledger.consecutive_failures = 0;
             ledger.cooldown_until_ms = 0;

@@ -82,10 +82,7 @@ pub fn xml_escape(input: &str) -> String {
 
 /// UTF-8 safe single-line label truncation to prevent SVG text collisions.
 pub fn fit_label(input: &str, max_chars: usize) -> String {
-    let clean: String = input
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let clean: String = input.split_whitespace().collect::<Vec<_>>().join(" ");
     let count = clean.chars().count();
     if count <= max_chars || max_chars < 4 {
         return xml_escape(&clean);
@@ -137,7 +134,14 @@ pub fn render_svg_plate(spec: &VisualPlateSpec, theme: VisualTheme) -> String {
             zenith_legend,
             rows,
             kpi_cards,
-        } => render_scoreboard(&mut svg, &p, baseline_legend, zenith_legend, rows, kpi_cards),
+        } => render_scoreboard(
+            &mut svg,
+            &p,
+            baseline_legend,
+            zenith_legend,
+            rows,
+            kpi_cards,
+        ),
     }
 
     // Subtle footer takeaway bar (Show, Less Tell single-sentence anchor + version stamp)
@@ -163,8 +167,16 @@ fn render_svg_canvas_open(svg: &mut String, p: &Palette, spec: &VisualPlateSpec)
         id = xml_escape(&spec.id),
         ver = xml_escape(&spec.version),
     );
-    let _ = writeln!(svg, "  <title id=\"title\">{}</title>", xml_escape(&spec.title));
-    let _ = writeln!(svg, "  <desc id=\"desc\">{}</desc>", xml_escape(&spec.takeaway));
+    let _ = writeln!(
+        svg,
+        "  <title id=\"title\">{}</title>",
+        xml_escape(&spec.title)
+    );
+    let _ = writeln!(
+        svg,
+        "  <desc id=\"desc\">{}</desc>",
+        xml_escape(&spec.takeaway)
+    );
     let _ = writeln!(
         svg,
         r##"  <defs>
@@ -200,7 +212,10 @@ fn render_svg_header(svg: &mut String, p: &Palette, spec: &VisualPlateSpec) {
         sub = fit_label(&spec.subtitle, 82),
     );
     if let Some(badge) = &spec.badge {
-        let has_sub = spec.badge_sublabel.as_deref().is_some_and(|s| !s.is_empty());
+        let has_sub = spec
+            .badge_sublabel
+            .as_deref()
+            .is_some_and(|s| !s.is_empty());
         let bh = if has_sub { 76 } else { 52 };
         let by = if has_sub { 50 } else { 60 };
         let _ = writeln!(
@@ -349,7 +364,18 @@ fn render_arena_pipeline(svg: &mut String, p: &Palette, pipeline_steps: &[String
 
 fn render_before_after(svg: &mut String, p: &Palette, before: &LanePanel, after: &LanePanel) {
     // Left BEFORE card
-    render_lane_card(svg, p, 64, 184, 686, 610, before, p.coral, p.coral_soft, "BEFORE");
+    render_lane_card(
+        svg,
+        p,
+        64,
+        184,
+        686,
+        610,
+        before,
+        p.coral,
+        p.coral_soft,
+        "BEFORE",
+    );
     // Center arrow
     let _ = writeln!(
         svg,
@@ -358,7 +384,18 @@ fn render_before_after(svg: &mut String, p: &Palette, before: &LanePanel, after:
         cyan = p.cyan,
     );
     // Right AFTER card
-    render_lane_card(svg, p, 850, 184, 686, 610, after, p.emerald, p.emerald_soft, "AFTER");
+    render_lane_card(
+        svg,
+        p,
+        850,
+        184,
+        686,
+        610,
+        after,
+        p.emerald,
+        p.emerald_soft,
+        "AFTER",
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -634,10 +671,9 @@ fn render_scoreboard(
 
     for (idx, row) in shown.iter().enumerate() {
         let ry = 224 + idx * 94;
-        let bw = ((row.baseline_value.max(0.0) / max_val) * max_bar_w)
-            .clamp(8.0, max_bar_w) as usize;
-        let zw = ((row.zenith_value.max(0.0) / max_val) * max_bar_w)
-            .clamp(8.0, max_bar_w) as usize;
+        let bw =
+            ((row.baseline_value.max(0.0) / max_val) * max_bar_w).clamp(8.0, max_bar_w) as usize;
+        let zw = ((row.zenith_value.max(0.0) / max_val) * max_bar_w).clamp(8.0, max_bar_w) as usize;
         let _ = writeln!(
             svg,
             r##"  <line x1="88" y1="{ry}" x2="1108" y2="{ry}" stroke="{stroke}" stroke-width="1" opacity="0.5"/>

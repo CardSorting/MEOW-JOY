@@ -37,7 +37,9 @@ pub fn parse_codeowners(content: &str) -> Vec<CodeOwnerRule> {
             continue;
         }
         let mut parts = trimmed.split_whitespace();
-        let Some(pattern) = parts.next() else { continue };
+        let Some(pattern) = parts.next() else {
+            continue;
+        };
         let owners: Vec<String> = parts
             .filter(|p| !p.starts_with('#'))
             .map(String::from)
@@ -96,12 +98,10 @@ pub fn extract_inline_suppressions(
     let dir_re = DIRECTIVE_RE.get_or_init(|| {
         Regex::new(r"(?i)(?://|#|/\*|--)\s*meow-trust-ignore\s*:\s*(SEC-\d{3})\b(.*)$").unwrap()
     });
-    let reason_re = REASON_RE.get_or_init(|| {
-        Regex::new(r#"(?i)reason\s*=\s*["']([^"']{4,})["']"#).unwrap()
-    });
-    let owner_re = OWNER_RE.get_or_init(|| {
-        Regex::new(r#"(?i)owner\s*=\s*["']([^"']{2,})["']"#).unwrap()
-    });
+    let reason_re =
+        REASON_RE.get_or_init(|| Regex::new(r#"(?i)reason\s*=\s*["']([^"']{4,})["']"#).unwrap());
+    let owner_re =
+        OWNER_RE.get_or_init(|| Regex::new(r#"(?i)owner\s*=\s*["']([^"']{2,})["']"#).unwrap());
 
     let mut out = Vec::new();
     for (idx, line) in content.lines().enumerate() {
@@ -110,7 +110,9 @@ pub fn extract_inline_suppressions(
         if trimmed.starts_with('"') || trimmed.starts_with('\'') || trimmed.starts_with("r#") {
             continue;
         }
-        let Some(caps) = dir_re.captures(line) else { continue };
+        let Some(caps) = dir_re.captures(line) else {
+            continue;
+        };
         let rule_id = caps[1].to_ascii_uppercase();
         let tail = caps.get(2).map(|m| m.as_str()).unwrap_or("");
         let reason = reason_re.captures(tail).map(|c| c[1].trim().to_string());
@@ -120,7 +122,10 @@ pub fn extract_inline_suppressions(
             _ => (
                 false,
                 String::new(),
-                Some("Suppression rejected (§3): `reason=\"...\"` (>=4 chars) is mandatory.".to_string()),
+                Some(
+                    "Suppression rejected (§3): `reason=\"...\"` (>=4 chars) is mandatory."
+                        .to_string(),
+                ),
             ),
         };
         out.push(InlineSuppression {
@@ -228,13 +233,21 @@ fn scan_github_workflow(rel_path: &str, content: &str, out: &mut Vec<RawSecurity
 }
 
 fn scan_package_json(rel_path: &str, content: &str, out: &mut Vec<RawSecuritySignal>) {
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(content) else { return };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(content) else {
+        return;
+    };
     for section in ["dependencies", "devDependencies", "optionalDependencies"] {
-        let Some(obj) = val.get(section).and_then(|v| v.as_object()) else { continue };
+        let Some(obj) = val.get(section).and_then(|v| v.as_object()) else {
+            continue;
+        };
         for (pkg, ver_v) in obj {
             let Some(ver) = ver_v.as_str() else { continue };
             let trimmed = ver.trim();
-            if trimmed == "*" || trimmed.eq_ignore_ascii_case("latest") || trimmed.starts_with("http://") || trimmed.starts_with("git+http://") {
+            if trimmed == "*"
+                || trimmed.eq_ignore_ascii_case("latest")
+                || trimmed.starts_with("http://")
+                || trimmed.starts_with("git+http://")
+            {
                 out.push(RawSecuritySignal {
                     rule_id: "SEC-406".to_string(),
                     category: "supply_chain".to_string(),
@@ -256,7 +269,11 @@ fn scan_package_json(rel_path: &str, content: &str, out: &mut Vec<RawSecuritySig
         for hook in ["preinstall", "install", "postinstall"] {
             if let Some(cmd) = scripts.get(hook).and_then(|v| v.as_str()) {
                 let lc = cmd.to_ascii_lowercase();
-                if lc.contains("curl ") || lc.contains("wget ") || lc.contains("powershell") || lc.contains("node -e") {
+                if lc.contains("curl ")
+                    || lc.contains("wget ")
+                    || lc.contains("powershell")
+                    || lc.contains("node -e")
+                {
                     out.push(RawSecuritySignal {
                         rule_id: "SEC-406".to_string(),
                         category: "supply_chain".to_string(),
@@ -280,7 +297,9 @@ fn scan_package_json(rel_path: &str, content: &str, out: &mut Vec<RawSecuritySig
 fn scan_cargo_toml(rel_path: &str, content: &str, out: &mut Vec<RawSecuritySignal>) {
     for (idx, line) in content.lines().enumerate() {
         let trimmed = line.trim();
-        if trimmed.starts_with('#') { continue; }
+        if trimmed.starts_with('#') {
+            continue;
+        }
         if trimmed.contains("git = \"http://") {
             out.push(RawSecuritySignal {
                 rule_id: "SEC-406".to_string(),
@@ -296,7 +315,10 @@ fn scan_cargo_toml(rel_path: &str, content: &str, out: &mut Vec<RawSecuritySigna
                 detection_limitation: "Static Cargo.toml inspection.".to_string(),
                 remediation_hint: "Use `https://` git URLs pinned to an immutable `rev = \"<40-char-sha>\"`.".to_string(),
             });
-        } else if trimmed.contains("git = \"https://") && !trimmed.contains("rev =") && !trimmed.contains("tag =") {
+        } else if trimmed.contains("git = \"https://")
+            && !trimmed.contains("rev =")
+            && !trimmed.contains("tag =")
+        {
             out.push(RawSecuritySignal {
                 rule_id: "SEC-406".to_string(),
                 category: "supply_chain".to_string(),
@@ -308,8 +330,10 @@ fn scan_cargo_toml(rel_path: &str, content: &str, out: &mut Vec<RawSecuritySigna
                 title: "Cargo git dependency is not pinned to `rev` or `tag`".to_string(),
                 message: "Unpinned git dependency floats on a mutable branch tip.".to_string(),
                 redacted_snippet: trimmed.chars().take(140).collect(),
-                detection_limitation: "Cargo.lock pins resolved commits until `cargo update` is run.".to_string(),
-                remediation_hint: "Pin `rev = \"<commit-sha>\"` or an immutable signed release tag.".to_string(),
+                detection_limitation:
+                    "Cargo.lock pins resolved commits until `cargo update` is run.".to_string(),
+                remediation_hint:
+                    "Pin `rev = \"<commit-sha>\"` or an immutable signed release tag.".to_string(),
             });
         }
     }
@@ -318,8 +342,13 @@ fn scan_cargo_toml(rel_path: &str, content: &str, out: &mut Vec<RawSecuritySigna
 fn scan_requirements_txt(rel_path: &str, content: &str, out: &mut Vec<RawSecuritySignal>) {
     for (idx, line) in content.lines().enumerate() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') { continue; }
-        if trimmed.contains("http://") && !trimmed.contains("localhost") && !trimmed.contains("127.0.0.1") {
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.contains("http://")
+            && !trimmed.contains("localhost")
+            && !trimmed.contains("127.0.0.1")
+        {
             out.push(RawSecuritySignal {
                 rule_id: "SEC-406".to_string(),
                 category: "supply_chain".to_string(),

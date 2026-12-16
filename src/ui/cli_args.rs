@@ -439,7 +439,9 @@ pub enum SkillsCommand {
 
     /// Print the full SKILL.md (and optional references) for a bundled skill
     Show {
-        #[arg(help = "Skill name (trust-integrity, visual-docs, or dogfood-qa)")]
+        #[arg(
+            help = "Skill name (trust-integrity, visual-docs, dogfood-qa, or zenith-long-horizon)"
+        )]
         name: String,
         #[arg(long, default_value_t = false)]
         references: bool,
@@ -449,7 +451,9 @@ pub enum SkillsCommand {
 
     /// Deploy one or all bundled MEOW-JOY skills into any target repository's `.agents/skills/`
     Deploy {
-        #[arg(help = "Skill name (trust-integrity, visual-docs, dogfood-qa, or all)")]
+        #[arg(
+            help = "Skill name (trust-integrity, visual-docs, dogfood-qa, zenith-long-horizon, or all)"
+        )]
         name: String,
         #[arg(default_value = ".")]
         target: String,
@@ -565,6 +569,9 @@ pub enum ArchCommand {
         /// Optional custom baseline ID
         #[arg(long)]
         id: Option<String>,
+        /// List saved architectural baselines (alias for `arch history`)
+        #[arg(long, default_value_t = false)]
+        list: bool,
         #[arg(long, default_value_t = false)]
         json: bool,
     },

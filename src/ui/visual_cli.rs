@@ -17,26 +17,37 @@ use std::process::ExitCode;
 pub fn handle_skills_command(action: SkillsCommand) -> ExitCode {
     match action {
         SkillsCommand::List { json } => run_skills_list(json),
-        SkillsCommand::Show { name, references, json } => run_skills_show(&name, references, json),
-        SkillsCommand::Deploy { name, target, scaffold, force, json } => {
-            match crate::skills_deploy(&target, &[name], scaffold, force) {
-                Ok(rep) => {
-                    emit_output(&rep, json, format_skill_deploy_text);
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    emit_cli_error(&e);
-                    ExitCode::from(2)
-                }
+        SkillsCommand::Show {
+            name,
+            references,
+            json,
+        } => run_skills_show(&name, references, json),
+        SkillsCommand::Deploy {
+            name,
+            target,
+            scaffold,
+            force,
+            json,
+        } => match crate::skills_deploy(&target, &[name], scaffold, force) {
+            Ok(rep) => {
+                emit_output(&rep, json, format_skill_deploy_text);
+                ExitCode::SUCCESS
             }
-        }
+            Err(e) => {
+                emit_cli_error(&e);
+                ExitCode::from(2)
+            }
+        },
     }
 }
 
 fn run_skills_list(json: bool) -> ExitCode {
     let skills = crate::skills_list();
     if json {
-        println!("{}", serde_json::to_string_pretty(&skills).unwrap_or_else(|_| "[]".into()));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&skills).unwrap_or_else(|_| "[]".into())
+        );
     } else {
         for s in &skills {
             println!("{} ({}) — {}", s.name, s.version, s.summary);
@@ -47,11 +58,16 @@ fn run_skills_list(json: bool) -> ExitCode {
 
 fn run_skills_show(name: &str, references: bool, json: bool) -> ExitCode {
     let Some(doc) = crate::skill_get(name, references) else {
-        emit_cli_error(&format!("unknown skill `{name}` (available: trust-integrity, visual-docs, dogfood-qa)"));
+        emit_cli_error(&format!(
+            "unknown skill `{name}` (available: trust-integrity, visual-docs, dogfood-qa)"
+        ));
         return ExitCode::from(2);
     };
     if json {
-        println!("{}", serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".into()));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".into())
+        );
     } else {
         print!("{}", doc.content);
         for r in &doc.references {
@@ -63,7 +79,11 @@ fn run_skills_show(name: &str, references: bool, json: bool) -> ExitCode {
 
 pub fn handle_visual_command(action: VisualCommand) -> ExitCode {
     match action {
-        VisualCommand::Plan { target, config, json } => run_plan(&target, config, json),
+        VisualCommand::Plan {
+            target,
+            config,
+            json,
+        } => run_plan(&target, config, json),
         VisualCommand::Render {
             spec,
             target,
@@ -131,9 +151,9 @@ fn run_render(
         None => crate::visual_plan(target, None)
             .map(|p| p.plates.into_iter().map(|pl| pl.spec).collect()),
     };
-    match specs_res
-        .and_then(|s| crate::visual_render_versioned(&s, &out, parsed_theme, guide, version.as_deref()))
-    {
+    match specs_res.and_then(|s| {
+        crate::visual_render_versioned(&s, &out, parsed_theme, guide, version.as_deref())
+    }) {
         Ok(rep) => {
             emit_output(&rep, json, format_visual_render_text);
             ExitCode::SUCCESS
@@ -153,7 +173,13 @@ fn run_sweep(
     reason: &str,
     json: bool,
 ) -> ExitCode {
-    match crate::visual_sweep(target, archive_dir.as_deref(), apply, include_orphans, reason) {
+    match crate::visual_sweep(
+        target,
+        archive_dir.as_deref(),
+        apply,
+        include_orphans,
+        reason,
+    ) {
         Ok(rep) => {
             emit_output(&rep, json, format_visual_sweep_text);
             ExitCode::SUCCESS

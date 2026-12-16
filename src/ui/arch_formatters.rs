@@ -9,7 +9,11 @@ use std::fmt::Write;
 
 pub fn format_arch_baseline_text(b: &ArchitecturalBaseline) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "=== SPIDER ARCHITECTURAL BASELINE ({}) ===", b.baseline_id);
+    let _ = writeln!(
+        out,
+        "=== SPIDER ARCHITECTURAL BASELINE ({}) ===",
+        b.baseline_id
+    );
     let _ = writeln!(
         out,
         "Workspace: {} files | {} lines ({} code) | {} subsystems | {} classes | {} functions | {} internal edges | {} external deps",
@@ -34,7 +38,12 @@ pub fn format_arch_baseline_text(b: &ArchitecturalBaseline) -> String {
         b.economics.state_unbounded_caches,
         b.economics.confidence_unresolved_count
     );
-    let _ = writeln!(out, "Scan: {:.2}ms | Merkle: {}", b.economics.performance_scan_ms, &b.merkle_root[..16]);
+    let _ = writeln!(
+        out,
+        "Scan: {:.2}ms | Merkle: {}",
+        b.economics.performance_scan_ms,
+        &b.merkle_root[..16]
+    );
 
     let _ = writeln!(out, "\n-- Subsystems ({}) --", b.subsystems.len());
     for s in &b.subsystems {
@@ -61,7 +70,11 @@ pub fn format_arch_baseline_text(b: &ArchitecturalBaseline) -> String {
     }
 
     if !b.findings.is_empty() {
-        let _ = writeln!(out, "\n-- Top Prioritized Architectural Findings ({} total) --", b.findings.len());
+        let _ = writeln!(
+            out,
+            "\n-- Top Prioritized Architectural Findings ({} total) --",
+            b.findings.len()
+        );
         for f in b.findings.iter().take(12) {
             let _ = writeln!(
                 out,
@@ -74,7 +87,11 @@ pub fn format_arch_baseline_text(b: &ArchitecturalBaseline) -> String {
                 f.responsibility_explanation
             );
             if !f.responsible_functions.is_empty() {
-                let _ = writeln!(out, "      functions: {}", f.responsible_functions.join(", "));
+                let _ = writeln!(
+                    out,
+                    "      functions: {}",
+                    f.responsible_functions.join(", ")
+                );
             }
         }
     }
@@ -117,8 +134,17 @@ pub fn format_arch_diff_text(d: &BaselineDiff) -> String {
 
 pub fn format_arch_explain_text(a: &EntityExplainAnswer) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "=== SPIDER EXPLAIN: {} ({}) ===", a.matched_name, a.entity_kind);
-    let _ = writeln!(out, "File: {} | Evidence: {}", a.file, a.evidence_level.as_str());
+    let _ = writeln!(
+        out,
+        "=== SPIDER EXPLAIN: {} ({}) ===",
+        a.matched_name, a.entity_kind
+    );
+    let _ = writeln!(
+        out,
+        "File: {} | Evidence: {}",
+        a.file,
+        a.evidence_level.as_str()
+    );
     let _ = writeln!(out, "Why it exists: {}", a.why_it_exists);
     let _ = writeln!(out, "What it owns: {:?}", a.what_it_owns);
     let _ = writeln!(out, "What depends on it: {:?}", a.what_depends_on_it);
@@ -160,6 +186,42 @@ pub fn format_arch_proposals_text(proposals: &[RemediationProposal]) -> String {
         let _ = writeln!(out, "  Action: {}", p.expected_improvement);
         let _ = writeln!(out, "  Validation: {}", p.required_validation.join("; "));
         let _ = writeln!(out, "  Rollback: {}", p.rollback_strategy);
+    }
+    out
+}
+
+pub fn format_arch_history_table(baselines: &[ArchitecturalBaseline]) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "=== ARCHITECTURAL BASELINE HISTORY ({} saved) ===",
+        baselines.len()
+    );
+    if baselines.is_empty() {
+        let _ = writeln!(
+            out,
+            "No saved baselines found. Run `meow-joy arch baseline <target> --save`."
+        );
+        return out;
+    }
+    let _ = writeln!(
+        out,
+        "{:<28} {:>6} {:>7} {:>8} {:>8} {:>9} {:>8}  MERKLE",
+        "ID", "FILES", "FUNCS", "OUTLIERS", "BOUNDARY", "UNBOUNDED", "FINDINGS"
+    );
+    for b in baselines {
+        let _ = writeln!(
+            out,
+            "{:<28} {:>6} {:>7} {:>8} {:>8} {:>9} {:>8}  {}",
+            b.baseline_id,
+            b.workspace.total_files,
+            b.workspace.total_functions,
+            b.economics.function_outlier_count,
+            b.economics.architecture_boundary_violations,
+            b.economics.state_unbounded_caches,
+            b.findings.len(),
+            &b.merkle_root[..12.min(b.merkle_root.len())]
+        );
     }
     out
 }

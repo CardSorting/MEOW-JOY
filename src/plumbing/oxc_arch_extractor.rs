@@ -13,9 +13,9 @@ use crate::plumbing::arch_types::{
     UncertaintySignal, VisibilityKind,
 };
 use oxc_ast::ast::{
-    BindingPatternKind, Class, ClassElement, Declaration, ExportDefaultDeclarationKind,
-    Expression, FormalParameters, Function, MethodDefinitionKind, Program, Statement,
-    TSAccessibility, VariableDeclarationKind,
+    BindingPatternKind, Class, ClassElement, Declaration, ExportDefaultDeclarationKind, Expression,
+    FormalParameters, Function, MethodDefinitionKind, Program, Statement, TSAccessibility,
+    VariableDeclarationKind,
 };
 use oxc_span::{GetSpan, Span};
 use std::collections::BTreeSet;
@@ -44,21 +44,48 @@ pub fn extract_oxc_arch_facts(
         match stmt {
             Statement::ExportNamedDeclaration(decl) => {
                 if let Some(inner) = &decl.declaration {
-                    visit_decl(inner, VisibilityKind::Public, content, offset_to_line, &mut facts);
+                    visit_decl(
+                        inner,
+                        VisibilityKind::Public,
+                        content,
+                        offset_to_line,
+                        &mut facts,
+                    );
                 }
             }
             Statement::ExportDefaultDeclaration(decl) => match &decl.declaration {
                 ExportDefaultDeclarationKind::ClassDeclaration(cls) => {
-                    visit_class(cls, VisibilityKind::Public, content, offset_to_line, &mut facts);
+                    visit_class(
+                        cls,
+                        VisibilityKind::Public,
+                        content,
+                        offset_to_line,
+                        &mut facts,
+                    );
                 }
                 ExportDefaultDeclarationKind::FunctionDeclaration(func) => {
-                    visit_function(func, None, VisibilityKind::Public, false, false, content, offset_to_line, &mut facts);
+                    visit_function(
+                        func,
+                        None,
+                        VisibilityKind::Public,
+                        false,
+                        false,
+                        content,
+                        offset_to_line,
+                        &mut facts,
+                    );
                 }
                 _ => {}
             },
             _ => {
                 if let Some(decl) = stmt.as_declaration() {
-                    visit_decl(decl, VisibilityKind::Private, content, offset_to_line, &mut facts);
+                    visit_decl(
+                        decl,
+                        VisibilityKind::Private,
+                        content,
+                        offset_to_line,
+                        &mut facts,
+                    );
                 }
             }
         }
@@ -80,7 +107,16 @@ fn visit_decl(
             visit_class(cls, vis, content, offset_to_line, facts);
         }
         Declaration::FunctionDeclaration(func) => {
-            visit_function(func, None, vis, false, false, content, offset_to_line, facts);
+            visit_function(
+                func,
+                None,
+                vis,
+                false,
+                false,
+                content,
+                offset_to_line,
+                facts,
+            );
         }
         Declaration::TSInterfaceDeclaration(iface) => {
             let start_line = offset_to_line(iface.span.start);
@@ -148,11 +184,28 @@ fn visit_decl(
                                 facts.functions.push(fn_rec);
                             }
                             Expression::FunctionExpression(f) => {
-                                visit_function(f, Some((&name, None)), vis, false, false, content, offset_to_line, facts);
+                                visit_function(
+                                    f,
+                                    Some((&name, None)),
+                                    vis,
+                                    false,
+                                    false,
+                                    content,
+                                    offset_to_line,
+                                    facts,
+                                );
                             }
                             _ => {
                                 let init_str = slice_span(content, init.span());
-                                maybe_record_state(&name, None, line, is_mutable, init_str, content, &mut facts.states);
+                                maybe_record_state(
+                                    &name,
+                                    None,
+                                    line,
+                                    is_mutable,
+                                    init_str,
+                                    content,
+                                    &mut facts.states,
+                                );
                             }
                         }
                     } else if is_mutable {
@@ -225,12 +278,22 @@ fn visit_class(
                 let prop_line = offset_to_line(prop.span.start);
                 let prop_text = slice_span(content, prop.span);
                 if let Some(ta) = &prop.type_annotation {
-                    let ty = slice_span(content, ta.span).trim_start_matches(':').trim().to_string();
+                    let ty = slice_span(content, ta.span)
+                        .trim_start_matches(':')
+                        .trim()
+                        .to_string();
                     if !ty.is_empty() && ty.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
                         composed_types.push(ty);
                     }
                 }
-                if let Some(sr) = classify_state_expr(&prop_name, Some(class_name.clone()), prop_line, !prop.readonly, prop_text, content) {
+                if let Some(sr) = classify_state_expr(
+                    &prop_name,
+                    Some(class_name.clone()),
+                    prop_line,
+                    !prop.readonly,
+                    prop_text,
+                    content,
+                ) {
                     match sr.kind {
                         StateKind::Cache => {
                             cache_signals.insert(prop_name.clone());
@@ -312,7 +375,8 @@ fn visit_class(
                     concurrency_signals.insert(op.clone());
                 }
                 if fn_rec.error_path_count > 0 {
-                    error_signals.insert(format!("{}:{}paths", fn_rec.name, fn_rec.error_path_count));
+                    error_signals
+                        .insert(format!("{}:{}paths", fn_rec.name, fn_rec.error_path_count));
                 }
                 for op in &fn_rec.resource_ops {
                     resource_signals.insert(op.clone());
@@ -329,7 +393,10 @@ fn visit_class(
     if !mutable_fields.is_empty() {
         state_signals.insert(format!("mutable_fields:{}", mutable_fields.len()));
     }
-    let kind = if class_name.ends_with("Service") || class_name.ends_with("Manager") || class_name.ends_with("Controller") {
+    let kind = if class_name.ends_with("Service")
+        || class_name.ends_with("Manager")
+        || class_name.ends_with("Controller")
+    {
         TypeKind::Service
     } else {
         TypeKind::Class
@@ -443,10 +510,15 @@ fn classify_state_expr(
     let is_primitive_init = expr_str.trim().is_empty()
         || expr_str.trim() == "true"
         || expr_str.trim() == "false"
-        || expr_str.trim().chars().all(|c| c.is_ascii_digit() || c == '.');
+        || expr_str
+            .trim()
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.');
     let kind = if lower.contains("cache") && (is_collection || is_store_init) {
         StateKind::Cache
-    } else if (lower.contains("registry") || lower.contains("handlers") || lower.contains("plugins"))
+    } else if (lower.contains("registry")
+        || lower.contains("handlers")
+        || lower.contains("plugins"))
         && is_collection
     {
         StateKind::Registry
@@ -462,13 +534,13 @@ fn classify_state_expr(
         return None;
     };
 
-    let has_eviction = whole_file.contains(".delete(")
-        || whole_file.contains(".clear(")
-        || whole_file.contains("evict")
-        || whole_file.contains("ttl")
-        || whole_file.contains("maxSize")
-        || whole_file.contains("prune");
-    let is_unbounded = is_collection && !has_eviction;
+    let (is_unbounded, has_eviction) = if is_collection {
+        crate::plumbing::arch_extract_helpers::js_collection_is_unbounded(
+            name, expr_str, whole_file,
+        )
+    } else {
+        (false, false)
+    };
 
     Some(StateRecord {
         name: name.to_string(),
@@ -496,13 +568,18 @@ fn scan_js_uncertainties(content: &str, out: &mut Vec<UncertaintySignal>) {
             out.push(UncertaintySignal {
                 line: line_no,
                 kind: UncertaintyKind::EvalOrExec,
-                detail: "Dynamic code evaluation (`eval`/`new Function`) defeats static call graph".to_string(),
+                detail: "Dynamic code evaluation (`eval`/`new Function`) defeats static call graph"
+                    .to_string(),
             });
-        } else if t.contains("Reflect.") || t.contains("new Proxy(") || t.contains("Object.defineProperty") {
+        } else if t.contains("Reflect.")
+            || t.contains("new Proxy(")
+            || t.contains("Object.defineProperty")
+        {
             out.push(UncertaintySignal {
                 line: line_no,
                 kind: UncertaintyKind::Reflection,
-                detail: "Reflection/Proxy metaprogramming introduces unresolved dispatch".to_string(),
+                detail: "Reflection/Proxy metaprogramming introduces unresolved dispatch"
+                    .to_string(),
             });
         } else if (raw_t.contains("import(") || raw_t.contains("require("))
             && !raw_t.contains("import(\"")
@@ -513,7 +590,8 @@ fn scan_js_uncertainties(content: &str, out: &mut Vec<UncertaintySignal>) {
             out.push(UncertaintySignal {
                 line: line_no,
                 kind: UncertaintyKind::DynamicImport,
-                detail: "Non-literal dynamic import/require target cannot be statically resolved".to_string(),
+                detail: "Non-literal dynamic import/require target cannot be statically resolved"
+                    .to_string(),
             });
         }
     }

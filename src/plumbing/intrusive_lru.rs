@@ -70,6 +70,27 @@ impl<V> IntrusiveLru<V> {
         self.evictions
     }
 
+    /// Peeks at `key` without mutating LRU order or hit/miss counters.
+    pub fn peek(&self, key: &str) -> Option<&V> {
+        let &slot = self.index.get(key)?;
+        self.nodes[slot].as_ref().map(|n| &n.value)
+    }
+
+    /// Dynamically updates `(max_entries, max_bytes)` and evicts LRU tail entries until within budget.
+    /// Returns the number of entries evicted.
+    pub fn resize_budget(&mut self, max_entries: usize, max_bytes: usize) -> usize {
+        self.max_entries = max_entries.max(1);
+        self.max_bytes = max_bytes;
+        let mut evicted = 0usize;
+        while self.index.len() > self.max_entries || self.total_bytes > self.max_bytes {
+            if self.pop_lru_internal().is_none() {
+                break;
+            }
+            evicted += 1;
+        }
+        evicted
+    }
+
     /// Looks up `key`, promoting it to MRU head in O(1) with zero heap allocations.
     pub fn get(&mut self, key: &str) -> Option<&V> {
         let Some(&slot) = self.index.get(key) else {

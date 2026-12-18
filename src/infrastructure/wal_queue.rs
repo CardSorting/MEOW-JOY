@@ -106,7 +106,10 @@ impl AsyncPersistenceQueue {
         let (lock, cvar) = &**shared;
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         while guard.queue.is_empty() && !guard.closed {
-            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+            let (next_g, _) = cvar
+                .wait_timeout(guard, Duration::from_millis(250))
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next_g;
         }
         if guard.queue.is_empty() && guard.closed {
             return None;

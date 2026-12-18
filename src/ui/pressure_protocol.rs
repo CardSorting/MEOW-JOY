@@ -153,7 +153,9 @@ fn handle_mutation(
         }
         "pressure.dispose" => {
             let finding_id = p_str(p, &["finding", "findingId"]).ok_or_else(|| inv("Missing 'findingId'"))?.to_string();
-            let action = FindingDispositionAction::from_str_name(p_str(p, &["action", "disposition"]).unwrap_or(""))
+            let action = FindingDispositionAction::from_str_name(
+                p_str(p, &["disposition", "action"]).unwrap_or(""),
+            )
                 .ok_or_else(|| inv("Invalid 'action'"))?;
             let req = PressureDispositionRequest {
                 finding_id, action,

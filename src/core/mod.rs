@@ -3,6 +3,7 @@
 //! Hard Invariant: Zero direct I/O, zero `infrastructure` imports, zero `ui` imports.
 
 pub mod arch_engine;
+pub mod pressure_engine;
 pub mod refactor_healer;
 pub mod spider_check;
 pub mod spider_engine;

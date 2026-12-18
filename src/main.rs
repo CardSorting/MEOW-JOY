@@ -20,6 +20,7 @@ use meow_joy::ui::formatters::{
     format_sweep_apply_report, format_sweep_compact, format_sweep_report,
     format_sweep_rollback_report, format_text_report,
 };
+use meow_joy::ui::pressure_cli::handle_pressure_command;
 use meow_joy::ui::trust_cli::handle_trust_command;
 use meow_joy::ui::visual_cli::{handle_skills_command, handle_visual_command};
 use std::process::ExitCode;
@@ -809,6 +810,10 @@ fn main() -> ExitCode {
         Commands::Skills { action } => handle_skills_command(action),
 
         Commands::Trust { action } => handle_trust_command(action, cli.state_dir),
+
+        Commands::Pressure { action } => {
+            handle_pressure_command(action, cli.state_dir, cli.cache_dir, use_cache)
+        }
 
         Commands::Doctor {
             target,

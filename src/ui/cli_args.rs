@@ -1,6 +1,7 @@
 // [LAYER: UI]
 //! Clap CLI argument definitions for the standalone `meow-joy` binary.
 
+use crate::ui::pressure_cli::PressureCommand;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
@@ -177,7 +178,7 @@ pub enum Commands {
         action: VisualCommand,
     },
 
-    /// List, inspect, or deploy canonical MEOW-JOY agent skills (`trust-integrity`, `visual-docs`, `dogfood-qa`)
+    /// List, inspect, or deploy canonical MEOW-JOY agent skills (`trust-integrity`, `visual-docs`, `dogfood-qa`, `zenith-long-horizon`, `pressure-cooker`)
     Skills {
         #[command(subcommand)]
         action: SkillsCommand,
@@ -187,6 +188,13 @@ pub enum Commands {
     Trust {
         #[command(subcommand)]
         action: TrustCommand,
+    },
+
+    /// PRESSURE-COOKER (HEAV3NS): `MAJO: DOWNWARD PRESSURE` adversarial examination, tribunal, remediation & 14-section dossier
+    #[command(alias = "majo")]
+    Pressure {
+        #[command(subcommand)]
+        action: PressureCommand,
     },
 
     /// Unified 5-pillar workspace diagnostic (Architecture/Rot, Security/Trust, Docs, Build Hygiene, Agent Skills)
@@ -440,7 +448,7 @@ pub enum SkillsCommand {
     /// Print the full SKILL.md (and optional references) for a bundled skill
     Show {
         #[arg(
-            help = "Skill name (trust-integrity, visual-docs, dogfood-qa, or zenith-long-horizon)"
+            help = "Skill name (trust-integrity, visual-docs, dogfood-qa, zenith-long-horizon, or pressure-cooker)"
         )]
         name: String,
         #[arg(long, default_value_t = false)]
@@ -452,7 +460,7 @@ pub enum SkillsCommand {
     /// Deploy one or all bundled MEOW-JOY skills into any target repository's `.agents/skills/`
     Deploy {
         #[arg(
-            help = "Skill name (trust-integrity, visual-docs, dogfood-qa, zenith-long-horizon, or all)"
+            help = "Skill name (trust-integrity, visual-docs, dogfood-qa, zenith-long-horizon, pressure-cooker, or all)"
         )]
         name: String,
         #[arg(default_value = ".")]

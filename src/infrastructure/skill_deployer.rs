@@ -84,7 +84,7 @@ fn deploy_single_skill(
 ) -> Result<String, String> {
     let doc = get_bundled_skill(name, true).ok_or_else(|| {
         format!(
-            "Unknown bundled skill `{name}` (available: trust-integrity, visual-docs, dogfood-qa, zenith-long-horizon, all)"
+            "Unknown bundled skill `{name}` (available: trust-integrity, visual-docs, dogfood-qa, zenith-long-horizon, pressure-cooker, all)"
         )
     })?;
     let skill_base = format!(".agents/skills/{}", doc.name);
@@ -141,6 +141,27 @@ fn deploy_engagement_scaffold(
     Ok(())
 }
 
+fn deploy_pressure_scaffold(
+    canon: &Path,
+    force: bool,
+    written: &mut Vec<String>,
+    skipped: &mut Vec<String>,
+) -> Result<(), String> {
+    for (rel, body) in [
+        (
+            ".agents/pressure-cooker-engagement/PRESSURE_CHARTER.md",
+            SCAFFOLD_PRESSURE_CHARTER,
+        ),
+        (
+            ".agents/pressure-cooker-engagement/TRIBUNAL_WORKSHEET.md",
+            SCAFFOLD_PRESSURE_TRIBUNAL,
+        ),
+    ] {
+        write_if_allowed(canon, rel, body, false, force, written, skipped)?;
+    }
+    Ok(())
+}
+
 impl ISkillDeployer for FsSkillDeployer {
     fn deploy_skills(
         &self,
@@ -178,12 +199,24 @@ impl ISkillDeployer for FsSkillDeployer {
             )?);
         }
         if include_scaffold {
-            deploy_engagement_scaffold(
-                &canon,
-                force,
-                &mut written_files,
-                &mut skipped_existing_files,
-            )?;
+            let has_pressure = deployed_skills.iter().any(|s| s == "pressure-cooker");
+            let has_trust = deployed_skills.iter().any(|s| s == "trust-integrity");
+            if has_trust || !has_pressure {
+                deploy_engagement_scaffold(
+                    &canon,
+                    force,
+                    &mut written_files,
+                    &mut skipped_existing_files,
+                )?;
+            }
+            if has_pressure {
+                deploy_pressure_scaffold(
+                    &canon,
+                    force,
+                    &mut written_files,
+                    &mut skipped_existing_files,
+                )?;
+            }
         }
 
         Ok(SkillDeployReport {
@@ -246,4 +279,38 @@ jobs:
         run: |
           meow-joy trust scan . --mode full-audit --format sarif > trust-results.sarif
           meow-joy trust report . --audience executive --out trust-executive.md
+"#;
+
+const SCAFFOLD_PRESSURE_CHARTER: &str = r#"# PRESSURE-COOKER — Adversarial Examination Charter
+
+- **Invocation**: `MAJO: DOWNWARD PRESSURE`
+- **Pressure Level**: `Level 4 — Downward Aura Collapse` (1=Inspection, 2=Adversarial, 3=Maximum Pressure, 4=Downward Aura Collapse)
+- **Authorized Scope**: `<repository / branch / components>`
+- **Permission Boundary**: `Pressure increases scrutiny, NOT permission. Destructive tests, production mutations, and external access require explicit authorization.`
+- **Implementer Agent**: `<implementer-id>`
+- **Independent Verifier**: `<verifier-id (MUST differ from implementer — Principle 5)>`
+- **Meta-Reviewer**: `<meta-reviewer-id (MUST differ from reviewer/auditor — Stage 7)>`
+
+## Quick Execution Commands
+
+```bash
+meow-joy pressure invoke . --level 4 --id pc-001
+meow-joy pressure gate pc-001
+meow-joy pressure dossier pc-001 --out pressure-dossier.md
+```
+"#;
+
+const SCAFFOLD_PRESSURE_TRIBUNAL: &str = r#"# Downward Pressure Tribunal Worksheet (Stage 4)
+
+Record substantive technical challenges (never theatrical roleplay) across all 9 perspectives:
+
+1. **Principal Systems Architect** — Complexity, boundaries, unjustified abstractions
+2. **Security Executioner** — Trust boundaries, unauthorized operations, isolation failures
+3. **Distributed Systems Saboteur** — Concurrency, state races, partitions, partial failure
+4. **Reliability Engineer** — Recovery paths, retry storms, deadlocks, resource exhaustion
+5. **Performance Executioner** — Benchmark validity, contamination, resource assumptions
+6. **Hostile Enterprise Evaluator** — Unsupported operational/product claims, auditability
+7. **Evidence Auditor** — Provenance gaps, silent E-level promotion, unsupported conclusions
+8. **Hostile Principal Investigator** — Core problem framing and methodological assumptions
+9. **Meta-Reviewer** — Blind spots, conformity, and independence of the preceding review
 "#;

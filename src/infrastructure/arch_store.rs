@@ -90,14 +90,19 @@ impl IArchBaselineStore for FsArchBaselineStore {
         if !dir.exists() {
             return Ok(Vec::new());
         }
+        let mut seen = std::collections::HashSet::new();
         let mut entries: Vec<(u64, String)> = Vec::new();
         let read_dir = fs::read_dir(&dir)
             .map_err(|e| format!("Failed to read arch baseline dir {dir:?}: {e}"))?;
         for item in read_dir.flatten() {
             let p = item.path();
-            if p.extension().and_then(|e| e.to_str()) == Some("json") {
+            if matches!(p.extension().and_then(|e| e.to_str()), Some("jsonb" | "json")) {
                 if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-                    if stem == "decisions" || stem == "index" || Self::validate_id(stem).is_err() {
+                    if stem == "decisions"
+                        || stem == "index"
+                        || Self::validate_id(stem).is_err()
+                        || !seen.insert(stem.to_string())
+                    {
                         continue;
                     }
                     let ts = parse_base_epoch_ms(stem).unwrap_or_else(|| {
@@ -156,6 +161,8 @@ impl FsArchBaselineStore {
         let dir = self.repo_dir(root_dir);
         let to_remove = auto_ids.len() - MAX_RETAINED_AUTO_BASELINES;
         for old_id in auto_ids.into_iter().take(to_remove) {
+            let _ = fs::remove_file(dir.join(format!("{old_id}.jsonb")));
+            let _ = fs::remove_file(dir.join(format!("{old_id}.jsonb.bak")));
             let _ = fs::remove_file(dir.join(format!("{old_id}.json")));
         }
     }

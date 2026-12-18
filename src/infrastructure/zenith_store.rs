@@ -40,16 +40,24 @@ impl IZenithStore for FsZenithStore {
         if !self.state_root.exists() {
             return Ok(Vec::new());
         }
+        let mut seen = std::collections::HashSet::new();
         let mut sessions = Vec::new();
         let entries =
             fs::read_dir(&self.state_root).map_err(|e| format!("Failed to read state dir: {e}"))?;
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                if let Ok(raw) = fs::read_to_string(&path) {
-                    if let Ok(session) = serde_json::from_str::<ZenithSession>(&raw) {
-                        sessions.push(session);
-                    }
+            if matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("jsonb" | "json")
+            ) {
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if !seen.insert(stem.to_string()) {
+                    continue;
+                }
+                if let Ok(Some(session)) = self.load_session(stem) {
+                    sessions.push(session);
                 }
             }
         }

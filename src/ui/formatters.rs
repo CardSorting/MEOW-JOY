@@ -255,6 +255,9 @@ pub fn format_explain_output(code: &str) -> Option<String> {
             info.code, info.title, info.sop, info.rationale, info.remediation
         ));
     }
+    if let Some(pressure) = crate::domain::pressure_rules::explain_pressure_doctrine(code) {
+        return Some(pressure);
+    }
     let sec = crate::domain::trust_rules::explain_security_rule(code)?;
     Some(format!(
         "{} — {}\n  Category:    {}\n  Doctrine:    {}\n  Remediation: {}\n",

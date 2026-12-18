@@ -8,6 +8,7 @@ pub use crate::domain::hygiene_models::{
 pub use crate::domain::models::{
     ScannedFileEntry, ScannedWorkspace, StabilityConfig, ZenithSession,
 };
+pub use crate::domain::pressure_models::{PressureSession, PressureWorkspaceEvidence};
 pub use crate::domain::sweep_models::{SweepKnowledgeBase, SweepRollbackSnapshot};
 pub use crate::domain::trust_models::{SkillDeployReport, TrustLedger, TrustWorkspaceSnapshot};
 use crate::plumbing::code_types::FileAnalysis;
@@ -120,4 +121,21 @@ pub trait ISkillDeployer: Send + Sync {
         include_scaffold: bool,
         force: bool,
     ) -> Result<SkillDeployReport, String>;
+}
+
+/// Port for probing real workspace reality (Stage 0/1/2/3/6) for PRESSURE-COOKER without polluting `core`/`domain` with I/O.
+pub trait IPressureProbe: Send + Sync {
+    fn probe_workspace(&self, root_dir: &str) -> Result<PressureWorkspaceEvidence, String>;
+}
+
+/// Port for external, concurrency-safe (`fs2` locked) PRESSURE-COOKER session persistence (zero target-repo pollution).
+pub trait IPressureStore: Send + Sync {
+    fn load_session(&self, session_id: &str) -> Result<Option<PressureSession>, String>;
+    fn save_session(&self, session: &PressureSession) -> Result<(), String>;
+    fn update_session(
+        &self,
+        session_id: &str,
+        mutate: &mut dyn FnMut(Option<PressureSession>) -> Result<PressureSession, String>,
+    ) -> Result<PressureSession, String>;
+    fn list_sessions(&self) -> Result<Vec<PressureSession>, String>;
 }

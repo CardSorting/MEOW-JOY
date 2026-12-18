@@ -470,17 +470,25 @@ fn trust_tamper_evident_ledger_drift_diff_and_zenith_review_gate() {
         Some(0)
     );
 
-    // 3. Adversarial Tamper Test: manually alter persisted ledger.json on disk!
+    // 3. Adversarial Tamper Test: manually alter persisted ledger.jsonb on disk!
     let ledger_path = fs::read_dir(state.path())
         .unwrap()
         .flatten()
-        .map(|e| e.path().join("ledger.json"))
+        .map(|e| e.path().join("ledger.jsonb"))
         .find(|p| p.exists())
-        .expect("ledger.json must exist in state_dir");
-    let tampered = fs::read_to_string(&ledger_path)
+        .expect("ledger.jsonb must exist in state_dir");
+    // Re-encode a forged ledger with tampered audit_log + merkle_root (simulating an attacker who even re-wrapped GLXB)
+    let mut forged_ledger = meow_joy::trust_ledger(root_s, Some(state.path().to_path_buf()))
         .unwrap()
-        .replace("eng-1", "eng-forged");
-    fs::write(&ledger_path, tampered).unwrap();
+        .unwrap();
+    forged_ledger.engagement_ids[0] = "eng-forged".to_string();
+    forged_ledger.last_merkle_root = "forged-merkle-root".to_string();
+    if let Some(ev) = forged_ledger.audit_log.first_mut() {
+        ev.summary = "eng-forged".to_string();
+    }
+    let (forged_bytes, _) = meow_joy::plumbing::jsonb::encode_jsonb_document(&forged_ledger).unwrap();
+    fs::write(&ledger_path, forged_bytes).unwrap();
+    meow_joy::clear_hot_caches();
 
     let loaded = meow_joy::trust_ledger(root_s, Some(state.path().to_path_buf()))
         .unwrap()
@@ -534,7 +542,7 @@ fn cli_deploy_skills_explain_and_protocol_contract() {
             .exists()
     );
 
-    // Deploy all 4 bundled skills including zenith-long-horizon
+    // Deploy all 5 bundled skills including zenith-long-horizon & pressure-cooker
     let dep_all = bin()
         .args(["skills", "deploy", "all", root_s, "--force", "--json"])
         .output()
@@ -549,7 +557,11 @@ fn cli_deploy_skills_explain_and_protocol_contract() {
             .exists()
     );
     assert!(root.join(".agents/skills/zenith-long-horizon/references/verification-economics-and-benchmarking.md").exists());
-    assert_eq!(meow_joy::skills_list().len(), 4);
+    assert!(
+        root.join(".agents/skills/pressure-cooker/SKILL.md")
+            .exists()
+    );
+    assert_eq!(meow_joy::skills_list().len(), 5);
 
     // Non-destructive preservation on re-deploy without --force
     let skill_md = root.join(".agents/skills/trust-integrity/SKILL.md");

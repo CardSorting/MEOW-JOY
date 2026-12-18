@@ -3,6 +3,7 @@
 //! and bounded 16 MiB file-content cache with panic-safe mutex recovery and duplicate-free eviction.
 
 use crate::infrastructure::hygiene_ops::resolve_git_dir;
+use crate::infrastructure::sharded_cache::{DEFAULT_SHARD_COUNT, ShardedLruCache};
 use crate::infrastructure::workspace_fs::{
     read_searchable_text_file_bounded, read_text_file_bounded, verify_canonical_non_symlink_access,
 };
@@ -11,7 +12,7 @@ use crate::plumbing::traversal_guard::{
     TraversalBudget, is_ignored_workspace_dir, is_likely_binary_extension, is_mtime_racy_at,
     matches_gitignore_dir_with_negations, parse_gitignore_dir_rules,
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -112,16 +113,17 @@ struct CachedFileText {
     cached_at: Instant,
 }
 
-#[derive(Debug, Default)]
-struct FileContentCacheInner {
-    entries: HashMap<PathBuf, CachedFileText>,
-    order: VecDeque<PathBuf>,
-    total_bytes: usize,
-}
+const MAX_FILE_CONTENT_CACHE_ENTRIES: usize = 2048;
 
-fn file_content_pool() -> &'static Mutex<FileContentCacheInner> {
-    static POOL: OnceLock<Mutex<FileContentCacheInner>> = OnceLock::new();
-    POOL.get_or_init(|| Mutex::new(FileContentCacheInner::default()))
+fn file_content_pool() -> &'static ShardedLruCache<CachedFileText> {
+    static POOL: OnceLock<ShardedLruCache<CachedFileText>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        ShardedLruCache::new(
+            DEFAULT_SHARD_COUNT,
+            MAX_FILE_CONTENT_CACHE_ENTRIES,
+            MAX_FILE_CONTENT_CACHE_BYTES,
+        )
+    })
 }
 
 pub fn workspace_index_telemetry() -> (u64, u64, u64, u64) {
@@ -143,26 +145,19 @@ pub fn invalidate_workspace_index_for_path(path: &Path) {
     invalidate_file_content_path(&canon);
 }
 
-/// Clears a single file (or directory subtree) from the in-memory file content cache.
+/// Clears a single file (or directory subtree) from the 16-shard file content cache.
 pub fn invalidate_file_content_path(path: &Path) {
     let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut cache = lock_unpoison(file_content_pool());
-    let inner = &mut *cache;
-    inner
-        .entries
-        .retain(|k, _| k != &canon && !k.starts_with(&canon) && !canon.starts_with(k));
-    let entries = &inner.entries;
-    inner.order.retain(|k| entries.contains_key(k));
-    inner.total_bytes = inner.entries.values().map(|e| e.content.len()).sum();
+    file_content_pool().retain(|k, _| {
+        let kp = Path::new(k);
+        kp != canon && !kp.starts_with(&canon) && !canon.starts_with(kp)
+    });
 }
 
 /// Invalidates all workspace file indexes and file content caches (e.g., after shell commands or sweeps).
 pub fn invalidate_all_workspace_caches() {
     lock_unpoison(index_pool()).clear();
-    let mut cache = lock_unpoison(file_content_pool());
-    cache.entries.clear();
-    cache.order.clear();
-    cache.total_bytes = 0;
+    file_content_pool().clear();
 }
 
 fn merge_dir_gitignore(
@@ -483,9 +478,9 @@ pub fn read_text_cached_bounded(
         meta.ino()
     };
 
+    let canon_key = canon.to_string_lossy().into_owned();
     if meta_len <= MAX_SINGLE_CACHED_FILE_BYTES as u64 && !is_coarse_mtime_racy(meta_mod) {
-        let cache = lock_unpoison(file_content_pool());
-        if let Some(hit) = cache.entries.get(&canon) {
+        if let Some(hit) = file_content_pool().get(&canon_key) {
             #[cfg(unix)]
             let ino_match = hit.ino == meta_ino;
             #[cfg(not(unix))]
@@ -509,26 +504,9 @@ pub fn read_text_cached_bounded(
     };
     let arc = Arc::new(raw);
     if arc.len() <= MAX_SINGLE_CACHED_FILE_BYTES {
-        let mut cache = lock_unpoison(file_content_pool());
-        if let Some(old) = cache.entries.remove(&canon) {
-            cache.total_bytes = cache.total_bytes.saturating_sub(old.content.len());
-            cache.order.retain(|k| k != &canon);
-        }
-        while cache.total_bytes.saturating_add(arc.len()) > MAX_FILE_CONTENT_CACHE_BYTES
-            && !cache.entries.is_empty()
-        {
-            if let Some(evict_k) = cache.order.pop_front() {
-                if let Some(old) = cache.entries.remove(&evict_k) {
-                    cache.total_bytes = cache.total_bytes.saturating_sub(old.content.len());
-                }
-            } else {
-                break;
-            }
-        }
-        cache.total_bytes = cache.total_bytes.saturating_add(arc.len());
-        cache.order.push_back(canon.clone());
-        cache.entries.insert(
-            canon,
+        let footprint = arc.len().max(64);
+        file_content_pool().insert(
+            canon_key,
             CachedFileText {
                 content: Arc::clone(&arc),
                 byte_len: meta_len,
@@ -537,6 +515,7 @@ pub fn read_text_cached_bounded(
                 ino: meta_ino,
                 cached_at: Instant::now(),
             },
+            footprint,
         );
     }
     Ok((arc, false))

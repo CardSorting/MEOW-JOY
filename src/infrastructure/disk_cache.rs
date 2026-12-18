@@ -1,26 +1,37 @@
 // [LAYER: INFRASTRUCTURE]
-//! Persistent, versioned binary incremental cache (`bincode`) stored outside target repositories
-//! so repeated audits and post-edit hooks skip parsing unchanged files without polluting target git trees.
+//! Persistent, 16-shard LRU + `GLXB` v3 compressed binary incremental cache backed by the
+//! off-lock coalescing `AsyncPersistenceQueue` (`HEAV3NS-OVER` `ADR-0020`/`ADR-0021` style).
+//!
+//! Eliminates:
+//! - Single-lock `RwLock` contention across concurrent audits/subagents (16 FNV-1a shards).
+//! - Random-key eviction (true O(1) intrusive-arena LRU with entry + byte bounds).
+//! - Synchronous hot-path disk flush stalls (writes coalesce off-lock via bounded FIFO WAL queue).
 
 use crate::domain::docs_rules::DocsCheckReport;
 use crate::domain::interfaces::IAnalysisCache;
 use crate::domain::models::AuditReport;
+use crate::infrastructure::sharded_cache::{DEFAULT_SHARD_COUNT, ShardedLruCache};
+use crate::infrastructure::wal_queue::global_persistence_queue;
 use crate::infrastructure::workspace_index::{
     get_or_build_workspace_index, is_workspace_contents_fresh_on_disk,
 };
 use crate::plumbing::code_types::FileAnalysis;
+use crate::plumbing::jsonb::{decode_glxb_blob, encode_glxb_blob, is_jsonb_magic};
 use crate::plumbing::rot_healer::blake3_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{OnceLock, RwLock};
 use std::time::UNIX_EPOCH;
 
 const CACHE_SCHEMA_VERSION: u32 = 8;
-const MAX_HOT_REPOS: usize = 16;
-const MAX_HOT_REPORTS: usize = 32;
+const MAX_HOT_REPOS: usize = 32;
+const MAX_HOT_REPO_BYTES: usize = 96 * 1024 * 1024;
+const MAX_HOT_REPORTS: usize = 64;
+const MAX_HOT_REPORT_BYTES: usize = 48 * 1024 * 1024;
+
 static L1_HITS: AtomicU64 = AtomicU64::new(0);
 static L1_MISSES: AtomicU64 = AtomicU64::new(0);
 static REPORT_L1_HITS: AtomicU64 = AtomicU64::new(0);
@@ -40,55 +51,62 @@ struct HotDocsReportEntry {
     report: DocsCheckReport,
 }
 
-fn hot_audit_report_cache() -> &'static RwLock<HashMap<String, HotAuditReportEntry>> {
-    static CACHE: OnceLock<RwLock<HashMap<String, HotAuditReportEntry>>> = OnceLock::new();
-    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+#[derive(Clone)]
+struct HotRepoEntry {
+    disk_len: u64,
+    disk_mtime_ns: u128,
+    pending_async: bool,
+    entries: HashMap<String, FileAnalysis>,
 }
 
-fn hot_docs_report_cache() -> &'static RwLock<HashMap<String, HotDocsReportEntry>> {
-    static CACHE: OnceLock<RwLock<HashMap<String, HotDocsReportEntry>>> = OnceLock::new();
-    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+fn hot_audit_report_cache() -> &'static ShardedLruCache<HotAuditReportEntry> {
+    static CACHE: OnceLock<ShardedLruCache<HotAuditReportEntry>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        ShardedLruCache::new(DEFAULT_SHARD_COUNT, MAX_HOT_REPORTS, MAX_HOT_REPORT_BYTES)
+    })
+}
+
+fn hot_docs_report_cache() -> &'static ShardedLruCache<HotDocsReportEntry> {
+    static CACHE: OnceLock<ShardedLruCache<HotDocsReportEntry>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        ShardedLruCache::new(DEFAULT_SHARD_COUNT, MAX_HOT_REPORTS, MAX_HOT_REPORT_BYTES)
+    })
+}
+
+fn hot_analysis_cache() -> &'static ShardedLruCache<HotRepoEntry> {
+    static CACHE: OnceLock<ShardedLruCache<HotRepoEntry>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        ShardedLruCache::new(DEFAULT_SHARD_COUNT, MAX_HOT_REPOS, MAX_HOT_REPO_BYTES)
+    })
 }
 
 pub fn lookup_hot_audit_report(cache_key: &str, root: &Path) -> Option<AuditReport> {
-    let entry = hot_audit_report_cache()
-        .read()
-        .ok()?
-        .get(cache_key)
-        .cloned()?;
+    let entry = hot_audit_report_cache().get(cache_key)?;
     let cfg_path = root.join("stability.config.json");
     let cur_cfg = disk_stat_stamp(&cfg_path);
     if cur_cfg == entry.cfg_stamp && is_workspace_contents_fresh_on_disk(&entry.root) {
         REPORT_L1_HITS.fetch_add(1, Ordering::Relaxed);
         return Some(entry.report);
     }
-    if let Ok(mut g) = hot_audit_report_cache().write() {
-        g.remove(cache_key);
-    }
+    hot_audit_report_cache().remove(cache_key);
     REPORT_L1_MISSES.fetch_add(1, Ordering::Relaxed);
     None
 }
 
 pub fn store_hot_audit_report(cache_key: String, root: &Path, report: &AuditReport) {
     let canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    // Ensure workspace content index is primed so subsequent freshness checks are sub-millisecond.
     let _ = get_or_build_workspace_index(&canon);
     let cfg_stamp = disk_stat_stamp(&canon.join("stability.config.json"));
-    if let Ok(mut g) = hot_audit_report_cache().write() {
-        if g.len() >= MAX_HOT_REPORTS && !g.contains_key(&cache_key) {
-            if let Some(evict) = g.keys().next().cloned() {
-                g.remove(&evict);
-            }
-        }
-        g.insert(
-            cache_key,
-            HotAuditReportEntry {
-                root: canon,
-                cfg_stamp,
-                report: report.clone(),
-            },
-        );
-    }
+    let approx_bytes = 2048 + report.violations.len() * 192 + report.advisories.len() * 192;
+    hot_audit_report_cache().insert(
+        cache_key,
+        HotAuditReportEntry {
+            root: canon,
+            cfg_stamp,
+            report: report.clone(),
+        },
+        approx_bytes,
+    );
 }
 
 pub fn lookup_hot_docs_report(
@@ -96,11 +114,7 @@ pub fn lookup_hot_docs_report(
     root: &Path,
     cfg_path: Option<&Path>,
 ) -> Option<DocsCheckReport> {
-    let entry = hot_docs_report_cache()
-        .read()
-        .ok()?
-        .get(cache_key)
-        .cloned()?;
+    let entry = hot_docs_report_cache().get(cache_key)?;
     let resolved_cfg = cfg_path.map(PathBuf::from).or_else(|| {
         [
             root.join(".meow-joy").join("docs.config.json"),
@@ -114,9 +128,7 @@ pub fn lookup_hot_docs_report(
         REPORT_L1_HITS.fetch_add(1, Ordering::Relaxed);
         return Some(entry.report);
     }
-    if let Ok(mut g) = hot_docs_report_cache().write() {
-        g.remove(cache_key);
-    }
+    hot_docs_report_cache().remove(cache_key);
     REPORT_L1_MISSES.fetch_add(1, Ordering::Relaxed);
     None
 }
@@ -138,56 +150,32 @@ pub fn store_hot_docs_report(
         .find(|p| p.is_file())
     });
     let cfg_stamp = resolved_cfg.as_ref().and_then(disk_stat_stamp);
-    if let Ok(mut g) = hot_docs_report_cache().write() {
-        if g.len() >= MAX_HOT_REPORTS && !g.contains_key(&cache_key) {
-            if let Some(evict) = g.keys().next().cloned() {
-                g.remove(&evict);
-            }
-        }
-        g.insert(
-            cache_key,
-            HotDocsReportEntry {
-                root: canon,
-                cfg_stamp,
-                report: report.clone(),
-            },
-        );
-    }
+    let approx_bytes = 2048 + report.broken_links.len() * 160;
+    hot_docs_report_cache().insert(
+        cache_key,
+        HotDocsReportEntry {
+            root: canon,
+            cfg_stamp,
+            report: report.clone(),
+        },
+        approx_bytes,
+    );
 }
 
 pub fn evict_hot_reports_for_path(path: &Path) {
     let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    if let Ok(mut g) = hot_audit_report_cache().write() {
-        g.retain(|_, v| !canon.starts_with(&v.root));
-    }
-    if let Ok(mut g) = hot_docs_report_cache().write() {
-        g.retain(|_, v| !canon.starts_with(&v.root));
-    }
+    hot_audit_report_cache().retain(|_, v| !canon.starts_with(&v.root));
+    hot_docs_report_cache().retain(|_, v| !canon.starts_with(&v.root));
 }
 
 pub fn report_hot_cache_stats() -> (usize, u64, u64) {
-    let a = hot_audit_report_cache()
-        .read()
-        .map(|g| g.len())
-        .unwrap_or(0);
-    let d = hot_docs_report_cache().read().map(|g| g.len()).unwrap_or(0);
+    let a = hot_audit_report_cache().stats().entries;
+    let d = hot_docs_report_cache().stats().entries;
     (
         a + d,
         REPORT_L1_HITS.load(Ordering::Relaxed),
         REPORT_L1_MISSES.load(Ordering::Relaxed),
     )
-}
-
-#[derive(Clone)]
-struct HotRepoEntry {
-    disk_len: u64,
-    disk_mtime_ns: u128,
-    entries: HashMap<String, FileAnalysis>,
-}
-
-fn hot_analysis_cache() -> &'static RwLock<HashMap<PathBuf, HotRepoEntry>> {
-    static CACHE: OnceLock<RwLock<HashMap<PathBuf, HotRepoEntry>>> = OnceLock::new();
-    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
 fn disk_stat_stamp(path: &PathBuf) -> Option<(u64, u128)> {
@@ -203,7 +191,7 @@ fn disk_stat_stamp(path: &PathBuf) -> Option<(u64, u128)> {
 
 /// Returns process-wide L1 hot cache metrics for diagnostics and `cache.stats`.
 pub fn analysis_hot_cache_stats() -> (usize, u64, u64) {
-    let repos = hot_analysis_cache().read().map(|g| g.len()).unwrap_or(0);
+    let repos = hot_analysis_cache().stats().entries;
     (
         repos,
         L1_HITS.load(Ordering::Relaxed),
@@ -211,17 +199,12 @@ pub fn analysis_hot_cache_stats() -> (usize, u64, u64) {
     )
 }
 
-/// Clears the process-wide L1 analysis and report caches (useful for tests or explicit `cache.clear`).
+/// Clears the process-wide 16-shard L1 analysis, report, and JSONB state caches.
 pub fn clear_analysis_hot_cache() {
-    if let Ok(mut g) = hot_analysis_cache().write() {
-        g.clear();
-    }
-    if let Ok(mut g) = hot_audit_report_cache().write() {
-        g.clear();
-    }
-    if let Ok(mut g) = hot_docs_report_cache().write() {
-        g.clear();
-    }
+    hot_analysis_cache().clear();
+    hot_audit_report_cache().clear();
+    hot_docs_report_cache().clear();
+    crate::infrastructure::state_io::clear_state_ram_cache();
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -253,75 +236,95 @@ impl BinaryDiskCache {
     }
 }
 
+fn decode_cache_snapshot(bytes: &[u8]) -> Option<CacheSnapshot> {
+    if is_jsonb_magic(bytes) {
+        let raw = decode_glxb_blob(bytes).ok()?;
+        bincode::deserialize::<CacheSnapshot>(&raw).ok()
+    } else {
+        bincode::deserialize::<CacheSnapshot>(bytes).ok()
+    }
+}
+
 impl IAnalysisCache for BinaryDiskCache {
     fn load(&self, root_dir: &str) -> HashMap<String, FileAnalysis> {
         let path = self.cache_file_for(root_dir);
+        let key = path.to_string_lossy().into_owned();
         let disk_stamp = disk_stat_stamp(&path);
-        if let Some((len, mtime_ns)) = disk_stamp {
-            if let Ok(guard) = hot_analysis_cache().read() {
-                if let Some(hit) = guard.get(&path) {
-                    if hit.disk_len == len && hit.disk_mtime_ns == mtime_ns {
-                        L1_HITS.fetch_add(1, Ordering::Relaxed);
-                        return hit.entries.clone();
-                    }
-                }
+        if let Some(hit) = hot_analysis_cache().get(&key) {
+            if hit.pending_async
+                || disk_stamp
+                    .is_some_and(|(len, mtime_ns)| hit.disk_len == len && hit.disk_mtime_ns == mtime_ns)
+            {
+                L1_HITS.fetch_add(1, Ordering::Relaxed);
+                return hit.entries;
             }
         }
         L1_MISSES.fetch_add(1, Ordering::Relaxed);
         let Ok(bytes) = fs::read(&path) else {
             return HashMap::new();
         };
-        let Ok(snapshot) = bincode::deserialize::<CacheSnapshot>(&bytes) else {
-            // Corrupted or stale binary cache: degrade cleanly to empty cache
+        let Some(snapshot) = decode_cache_snapshot(&bytes) else {
             return HashMap::new();
         };
         if snapshot.schema_version != CACHE_SCHEMA_VERSION {
             return HashMap::new();
         }
         if let Some((len, mtime_ns)) = disk_stat_stamp(&path) {
-            if let Ok(mut guard) = hot_analysis_cache().write() {
-                if guard.len() >= MAX_HOT_REPOS && !guard.contains_key(&path) {
-                    if let Some(evict_key) = guard.keys().next().cloned() {
-                        guard.remove(&evict_key);
-                    }
-                }
-                guard.insert(
-                    path,
-                    HotRepoEntry {
-                        disk_len: len,
-                        disk_mtime_ns: mtime_ns,
-                        entries: snapshot.entries.clone(),
-                    },
-                );
-            }
+            let approx = (snapshot.entries.len() * 512).max(1024);
+            hot_analysis_cache().insert(
+                key,
+                HotRepoEntry {
+                    disk_len: len,
+                    disk_mtime_ns: mtime_ns,
+                    pending_async: false,
+                    entries: snapshot.entries.clone(),
+                },
+                approx,
+            );
         }
         snapshot.entries
     }
 
     fn save(&self, root_dir: &str, entries: &HashMap<String, FileAnalysis>) -> Result<(), String> {
         let path = self.cache_file_for(root_dir);
+        let key = path.to_string_lossy().into_owned();
         let snapshot = CacheSnapshot {
             schema_version: CACHE_SCHEMA_VERSION,
             entries: entries.clone(),
         };
-        let encoded = bincode::serialize(&snapshot)
+        let raw_bincode = bincode::serialize(&snapshot)
             .map_err(|e| format!("Failed to encode cache snapshot: {e}"))?;
-        crate::infrastructure::state_io::write_bytes_atomic(&path, &encoded)?;
+        let (glxb_bytes, _) = encode_glxb_blob(&raw_bincode)?;
+        let approx = (entries.len() * 512).max(1024);
 
-        if let Some((len, mtime_ns)) = disk_stat_stamp(&path) {
-            if let Ok(mut guard) = hot_analysis_cache().write() {
-                if guard.len() >= MAX_HOT_REPOS && !guard.contains_key(&path) {
-                    if let Some(evict_key) = guard.keys().next().cloned() {
-                        guard.remove(&evict_key);
-                    }
-                }
-                guard.insert(
-                    path,
+        // Route disk persistence off the hot path via the coalescing bounded FIFO WAL worker.
+        // If saturated, degrade fail-soft to direct atomic write so no save is ever silently lost.
+        let queued = global_persistence_queue()
+            .is_some_and(|q| q.try_enqueue_write(path.clone(), glxb_bytes.clone(), false).is_ok());
+
+        if queued {
+            hot_analysis_cache().insert(
+                key,
+                HotRepoEntry {
+                    disk_len: glxb_bytes.len() as u64,
+                    disk_mtime_ns: 0,
+                    pending_async: true,
+                    entries: entries.clone(),
+                },
+                approx,
+            );
+        } else {
+            crate::infrastructure::state_io::write_bytes_atomic(&path, &glxb_bytes)?;
+            if let Some((len, mtime_ns)) = disk_stat_stamp(&path) {
+                hot_analysis_cache().insert(
+                    key,
                     HotRepoEntry {
                         disk_len: len,
                         disk_mtime_ns: mtime_ns,
+                        pending_async: false,
                         entries: entries.clone(),
                     },
+                    approx,
                 );
             }
         }
@@ -362,6 +365,7 @@ pub fn default_external_cache_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infrastructure::wal_queue::flush_global_persistence_queue;
     use tempfile::TempDir;
 
     #[test]
@@ -371,12 +375,10 @@ mod tests {
         let cache = BinaryDiskCache::new(Some(cache_dir.path().to_path_buf()));
         let target = repo_dir.path().to_str().unwrap();
 
-        // Write corrupted bytes directly to cache file
         let cache_file = cache.cache_file_for(target);
         fs::write(&cache_file, b"not-valid-bincode").unwrap();
         assert!(cache.load(target).is_empty());
 
-        // Write mismatched schema version (v1)
         let stale = CacheSnapshot {
             schema_version: 1,
             entries: HashMap::new(),
@@ -384,14 +386,16 @@ mod tests {
         fs::write(&cache_file, bincode::serialize(&stale).unwrap()).unwrap();
         assert!(cache.load(target).is_empty());
 
-        // Concurrent saves from multiple threads in the same process must never collide
         std::thread::scope(|s| {
-            for _ in 0..4 {
+            for _ in 0..8 {
                 let c = &cache;
                 s.spawn(move || {
                     c.save(target, &HashMap::new()).unwrap();
                 });
             }
         });
+        assert!(flush_global_persistence_queue());
+        let on_disk = fs::read(&cache_file).unwrap();
+        assert!(is_jsonb_magic(&on_disk), "cache snapshot must use GLXB v3 envelope");
     }
 }

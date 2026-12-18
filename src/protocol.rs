@@ -15,6 +15,7 @@ use crate::domain::trust_models::{
     VerificationLevel,
 };
 use crate::domain::visual_docs::{VisualPlateSpec, VisualTheme};
+use crate::plumbing::fifo_queue::PriorityFifoQueue;
 use crate::plumbing::secret_redactor::DeterministicSecretRedactor;
 use crate::ui::arch_formatters::{
     format_arch_baseline_text, format_arch_diff_text, format_arch_explain_text,
@@ -26,6 +27,7 @@ use crate::ui::formatters::{
     format_doctor_report, format_heal_report, format_rot_report, format_sweep_compact,
     format_visual_plan_text, format_visual_render_text, format_visual_sweep_text,
 };
+use crate::ui::pressure_protocol::dispatch_pressure_protocol;
 use crate::ui::trust_formatters::{
     format_skill_deploy_text, format_trust_diff_text, format_trust_ledger_text,
     format_trust_report_markdown, format_trust_rules_text, format_trust_scan_compact,
@@ -62,6 +64,20 @@ pub const SUPPORTED_METHODS: &[&str] = &[
     "trust.verify",
     "trust.decide",
     "trust.deploy",
+    "pressure.invoke",
+    "pressure.status",
+    "pressure.list",
+    "pressure.scenario",
+    "pressure.tribunal",
+    "pressure.finding",
+    "pressure.dispose",
+    "pressure.verify",
+    "pressure.recursive",
+    "pressure.ceiling",
+    "pressure.gate",
+    "pressure.terminate",
+    "pressure.dossier",
+    "pressure.deploy",
     "heal",
     "explain",
     "arch.baseline",
@@ -510,6 +526,22 @@ fn dispatch_inner(req: &ProtocolRequest) -> Result<Value, (String, String)> {
         | "trust.ledger"
         | "trust.verify"
         | "trust.decide" => dispatch_trust_method(req.method.trim(), p, state_dir),
+        "pressure.invoke"
+        | "pressure.status"
+        | "pressure.list"
+        | "pressure.scenario"
+        | "pressure.tribunal"
+        | "pressure.finding"
+        | "pressure.dispose"
+        | "pressure.verify"
+        | "pressure.recursive"
+        | "pressure.ceiling"
+        | "pressure.gate"
+        | "pressure.terminate"
+        | "pressure.dossier"
+        | "pressure.deploy" => {
+            dispatch_pressure_protocol(req.method.trim(), p, state_dir, cache_dir, use_cache)
+        }
         "doctor" => {
             let root = param_root(p);
             let rep = crate::workspace_doctor(&root, state_dir, cache_dir, use_cache)
@@ -525,7 +557,10 @@ fn dispatch_inner(req: &ProtocolRequest) -> Result<Value, (String, String)> {
                     .map_err(|e| ("INIT_ERROR".to_string(), e))?;
             Ok(json!({ "report": rep, "text": format_workspace_init_text(&rep) }))
         }
-        "shutdown" => Ok(json!({ "shutdown": true })),
+        "shutdown" => {
+            let flushed = crate::flush_persistence_queue();
+            Ok(json!({ "shutdown": true, "persistenceFlushed": flushed }))
+        }
         "explain" => {
             let code = param_str(p, &["code", "query"]).ok_or_else(|| {
                 (
@@ -925,6 +960,7 @@ pub fn serve_stdio_ndjson() -> Result<(), String> {
         .map_err(|e| format!("stdout flush failed: {e}"))?;
 
     let mut buf = Vec::with_capacity(4096);
+    let mut admission = PriorityFifoQueue::<String>::new(256, 8 * 1024 * 1024);
     loop {
         buf.clear();
         let mut total = 0usize;
@@ -958,6 +994,7 @@ pub fn serve_stdio_ndjson() -> Result<(), String> {
             }
         }
         if total == 0 {
+            let _ = crate::flush_persistence_queue();
             break;
         }
         let resp = if oversized {
@@ -972,7 +1009,21 @@ pub fn serve_stdio_ndjson() -> Result<(), String> {
             if trimmed.is_empty() {
                 continue;
             }
-            dispatch_json_line(trimmed)
+            let prio = if trimmed.contains("\"shutdown\"")
+                || trimmed.contains("\"hello\"")
+                || trimmed.contains("\"cache.stats\"")
+            {
+                100
+            } else {
+                10
+            };
+            match admission.try_enqueue(trimmed.to_string(), prio, trimmed.len().max(1)) {
+                Ok(_) => {
+                    let (_, _, frame) = admission.dequeue().expect("enqueued frame");
+                    dispatch_json_line(&frame)
+                }
+                Err(e) => ProtocolResponse::err("", "QUEUE_SATURATED", e),
+            }
         };
         let is_shutdown = resp
             .result

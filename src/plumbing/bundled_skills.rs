@@ -1,5 +1,5 @@
 // [LAYER: PLUMBING]
-//! Compile-time bundled canonical `MEOW-JOY` agent skills (`trust-integrity`, `visual-docs`, `dogfood-qa`, `zenith-long-horizon`).
+//! Compile-time bundled canonical `MEOW-JOY` agent skills (`trust-integrity`, `visual-docs`, `dogfood-qa`, `zenith-long-horizon`, `pressure-cooker`).
 //! Served over the versioned `meow-joy/v1` protocol (`skills.list`, `skills.get`, `skills.deploy`)
 //! and CLI (`meow-joy skills`, `meow-joy trust deploy`) so any external repository or agent harness
 //! can consume and deploy skills natively with ZERO duplicated Markdown files.
@@ -89,6 +89,18 @@ const ZENITH_VERIFICATION_BENCH_REF: &str = include_str!(
     "../../.agents/skills/zenith-long-horizon/references/verification-economics-and-benchmarking.md"
 );
 
+// --- pressure-cooker (HEAV3NS Adversarial Engineering Skill) ---
+const PRESSURE_COOKER_SKILL: &str =
+    include_str!("../../.agents/skills/pressure-cooker/SKILL.md");
+const PRESSURE_COOKER_DOCTRINE_REF: &str = include_str!(
+    "../../.agents/skills/pressure-cooker/references/pressure-doctrine-and-engine.md"
+);
+const PRESSURE_COOKER_TRIBUNAL_REF: &str = include_str!(
+    "../../.agents/skills/pressure-cooker/references/tribunal-and-dossier-schemas.md"
+);
+const PRESSURE_COOKER_SCRIPT: &str =
+    include_str!("../../.agents/skills/pressure-cooker/scripts/run-pressure-cooker.sh");
+
 /// Lists all canonical skills bundled inside this `MEOW-JOY` binary/crate.
 pub fn list_bundled_skills() -> Vec<SkillSummary> {
     vec![
@@ -156,6 +168,21 @@ pub fn list_bundled_skills() -> Vec<SkillSummary> {
             references: vec![
                 "references/hybrid-contention-patterns.md".to_string(),
                 "references/verification-economics-and-benchmarking.md".to_string(),
+            ],
+        },
+        SkillSummary {
+            name: "pressure-cooker".to_string(),
+            version: "v1.0.0".to_string(),
+            summary: "PRESSURE-COOKER (HEAV3NS Transferable Adversarial Engineering Skill): MAJO: DOWNWARD PRESSURE maximum-pressure adversarial examination, 9 immutable principles, E0-E4 evidence discipline, 9-stage Pressure Engine, 9-perspective Tribunal, mandatory remediation, recursive reviewer scrutiny, quality ceiling determination, and 14-section Final Dossier.".to_string(),
+            triggers: vec![
+                "MAJO: DOWNWARD PRESSURE".to_string(),
+                "adversarial examination, recursive verification, forced remediation, or ceiling determination".to_string(),
+                "meow-joy pressure invoke / tribunal / finding / verify / recursive / ceiling / gate / dossier".to_string(),
+            ],
+            references: vec![
+                "references/pressure-doctrine-and-engine.md".to_string(),
+                "references/tribunal-and-dossier-schemas.md".to_string(),
+                "scripts/run-pressure-cooker.sh".to_string(),
             ],
         },
     ]
@@ -245,6 +272,31 @@ pub fn get_bundled_skill(name: &str, include_references: bool) -> Option<SkillDo
                 Vec::new()
             },
         }),
+        "pressure-cooker" | "pressure" | "majo" | "downward-pressure" | "pressurecooker" => {
+            Some(SkillDocument {
+                name: "pressure-cooker".to_string(),
+                version: "v1.0.0".to_string(),
+                summary: "PRESSURE-COOKER (HEAV3NS Transferable Adversarial Engineering Skill): MAJO: DOWNWARD PRESSURE maximum-pressure adversarial examination with mandatory remediation, recursive verification, and 14-section Final Dossier.".to_string(),
+                content: PRESSURE_COOKER_SKILL.to_string(),
+                references: if include_references {
+                    vec![
+                        ref_doc(
+                            "references/pressure-doctrine-and-engine.md",
+                            PRESSURE_COOKER_DOCTRINE_REF,
+                            false,
+                        ),
+                        ref_doc(
+                            "references/tribunal-and-dossier-schemas.md",
+                            PRESSURE_COOKER_TRIBUNAL_REF,
+                            false,
+                        ),
+                        ref_doc("scripts/run-pressure-cooker.sh", PRESSURE_COOKER_SCRIPT, true),
+                    ]
+                } else {
+                    Vec::new()
+                },
+            })
+        }
         _ => None,
     }
 }

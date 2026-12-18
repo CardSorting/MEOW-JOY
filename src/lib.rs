@@ -14,6 +14,7 @@ pub mod protocol;
 pub mod ui;
 
 use crate::core::arch_engine::ArchEngine;
+use crate::core::pressure_engine::PressureEngine;
 use crate::core::refactor_healer::RefactorHealer;
 use crate::core::spider_check::run_spider_check;
 use crate::core::spider_engine::SpiderEngine;
@@ -37,6 +38,13 @@ use crate::domain::models::{
     AuditOptions, AuditReport, HealReport, SpiderCheckReport, ZenithObservation, ZenithPolicy,
     ZenithSession,
 };
+use crate::domain::pressure_models::{
+    AdversarialScenario, PostRemediationCheck, PressureCeilingRequest, PressureDispositionRequest,
+    PressureFinding, PressureFindingRequest, PressureLevel, PressureRecursiveRequest,
+    PressureScenarioRequest, PressureSession, PressureTerminateRequest, PressureTribunalRequest,
+    PressureVerifyRequest, QualityCeilingAnalysis, RecursiveAuditEntry, TerminationGateReport,
+    TribunalChallenge,
+};
 use crate::domain::sweep_models::{
     CrossWorkspaceSweepReport, SweepApplyReport, SweepDecisionRecord, SweepKnowledgeBase,
     SweepRollbackReport,
@@ -58,6 +66,10 @@ use crate::infrastructure::docs_scanner::{
 };
 use crate::infrastructure::fs_scanner::FsWorkspaceScanner;
 use crate::infrastructure::hygiene_sweeper::WorkspaceHygieneSweeper;
+use crate::infrastructure::pressure_store::{
+    FsPressureProbe, FsPressureStore, write_pressure_dossier_atomic,
+};
+use crate::infrastructure::sharded_cache::{DEFAULT_SHARD_COUNT, SingleFlightGroup};
 use crate::infrastructure::skill_deployer::FsSkillDeployer;
 use crate::infrastructure::sweep_store::FsSweepStore;
 use crate::infrastructure::trust_store::{FsTrustScanner, FsTrustStore};
@@ -75,7 +87,8 @@ pub fn engine_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Returns process-wide L1 hot cache statistics (analysis cache + stat-verified file scan cache).
+/// Returns process-wide L1 hot cache, 16-shard JSONB state DB, single-flight coalescer,
+/// and off-lock FIFO WAL persistence queue statistics.
 pub fn hot_cache_stats() -> serde_json::Value {
     let (analysis_repos, analysis_hits, analysis_misses) =
         crate::infrastructure::disk_cache::analysis_hot_cache_stats();
@@ -83,6 +96,10 @@ pub fn hot_cache_stats() -> serde_json::Value {
         crate::infrastructure::fs_scanner::scanned_file_cache_stats();
     let (reports_cached, report_hits, report_misses) =
         crate::infrastructure::disk_cache::report_hot_cache_stats();
+    let (state_ram, state_ram_hits, state_reads, state_writes, state_bak) =
+        crate::infrastructure::state_io::state_jsonb_stats();
+    let wal = crate::infrastructure::wal_queue::global_persistence_queue_stats();
+    let sf = audit_single_flight().stats();
     serde_json::json!({
         "analysisReposCached": analysis_repos,
         "analysisL1Hits": analysis_hits,
@@ -93,6 +110,48 @@ pub fn hot_cache_stats() -> serde_json::Value {
         "reportsCached": reports_cached,
         "reportL1Hits": report_hits,
         "reportL1Misses": report_misses,
+        "stateJsonb": {
+            "ramEntries": state_ram,
+            "ramHits": state_ram_hits,
+            "diskReads": state_reads,
+            "writes": state_writes,
+            "bakRecoveries": state_bak,
+        },
+        "persistenceQueue": {
+            "depth": wal.depth,
+            "maxItems": wal.max_items,
+            "peakDepth": wal.peak_depth,
+            "enqueued": wal.enqueued_total,
+            "coalesced": wal.coalesced_total,
+            "groupCommits": wal.group_commits,
+            "rejected": wal.rejected_total,
+            "failedWrites": wal.failed_writes,
+            "ewmaCommitUs": wal.ewma_commit_us,
+        },
+        "singleFlight": {
+            "activeInflight": sf.active_inflight,
+            "maxInflight": sf.max_inflight,
+            "leadersExecuted": sf.leaders_executed,
+            "followersCoalesced": sf.followers_coalesced,
+            "saturationRejections": sf.saturation_rejections,
+            "deadlineTimeouts": sf.deadline_timeouts,
+        },
+    })
+}
+
+/// Flushes all off-lock FIFO WAL persistence writes through the reserved control barrier.
+pub fn flush_persistence_queue() -> bool {
+    crate::infrastructure::wal_queue::flush_global_persistence_queue()
+}
+
+fn audit_single_flight() -> &'static SingleFlightGroup<AuditReport> {
+    static SF: std::sync::OnceLock<SingleFlightGroup<AuditReport>> = std::sync::OnceLock::new();
+    SF.get_or_init(|| {
+        SingleFlightGroup::new(
+            DEFAULT_SHARD_COUNT,
+            128,
+            std::time::Duration::from_secs(30),
+        )
     })
 }
 
@@ -161,20 +220,28 @@ pub fn audit_project_with_cache(
         None
     };
 
-    let scanner = FsWorkspaceScanner::new();
-    let report = if options.use_cache {
-        let cache = BinaryDiskCache::new(cache_dir);
-        let engine = SpiderEngine::new(&scanner, &cache);
-        engine.audit_project(root_dir, options)?
-    } else {
-        let cache = NoopAnalysisCache;
-        let engine = SpiderEngine::new(&scanner, &cache);
-        engine.audit_project(root_dir, options)?
+    let run_audit = || -> Result<AuditReport, String> {
+        let scanner = FsWorkspaceScanner::new();
+        let report = if options.use_cache {
+            let cache = BinaryDiskCache::new(cache_dir.clone());
+            let engine = SpiderEngine::new(&scanner, &cache);
+            engine.audit_project(root_dir, options)?
+        } else {
+            let cache = NoopAnalysisCache;
+            let engine = SpiderEngine::new(&scanner, &cache);
+            engine.audit_project(root_dir, options)?
+        };
+        if let Some((ref key, ref canon)) = report_key {
+            crate::infrastructure::disk_cache::store_hot_audit_report(key.clone(), canon, &report);
+        }
+        Ok(report)
     };
-    if let Some((key, canon)) = report_key {
-        crate::infrastructure::disk_cache::store_hot_audit_report(key, &canon, &report);
+
+    if let Some((ref key, _)) = report_key {
+        audit_single_flight().execute(key, run_audit)
+    } else {
+        run_audit()
     }
-    Ok(report)
 }
 
 /// Executes a bounded v1 `spider_check` forensic inspection on `requested_paths` and their
@@ -607,6 +674,7 @@ pub fn workspace_doctor(
         "dogfood-qa",
         "visual-docs",
         "zenith-long-horizon",
+        "pressure-cooker",
     ]
         .into_iter()
         .filter(|s| {
@@ -853,4 +921,182 @@ pub fn arch_decide(
             false,
         )
     }
+}
+
+/// Returns PRESSURE-COOKER doctrine explanation for `PRESSURE`, `MAJO`, `PC-E0..E4`.
+pub fn explain_pressure_doctrine(code: &str) -> Option<String> {
+    crate::domain::pressure_rules::explain_pressure_doctrine(code)
+}
+
+/// Invokes `MAJO: DOWNWARD PRESSURE` (default Level 4) against `root_dir`, probing Stage 0–5 reality.
+pub fn pressure_invoke(
+    root_dir: &str,
+    level: PressureLevel,
+    custom_id: Option<&str>,
+    invocation: Option<String>,
+    state_dir: Option<PathBuf>,
+    cache_dir: Option<PathBuf>,
+    use_cache: bool,
+) -> Result<(PressureSession, TerminationGateReport), String> {
+    let ws = FsWorkspaceScanner::new();
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    if use_cache {
+        let cache = BinaryDiskCache::new(cache_dir);
+        PressureEngine::new(&ws, &cache, &probe, &store)
+            .invoke(root_dir, level, custom_id, invocation, true)
+    } else {
+        let cache = NoopAnalysisCache;
+        PressureEngine::new(&ws, &cache, &probe, &store)
+            .invoke(root_dir, level, custom_id, invocation, false)
+    }
+}
+
+/// Inspects a persisted PRESSURE-COOKER session and its Section VI Termination Gate.
+pub fn pressure_status(
+    session_id: &str,
+    state_dir: Option<PathBuf>,
+) -> Result<(PressureSession, TerminationGateReport), String> {
+    let ws = FsWorkspaceScanner::new();
+    let cache = NoopAnalysisCache;
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    PressureEngine::new(&ws, &cache, &probe, &store).status(session_id)
+}
+
+/// Lists all persisted PRESSURE-COOKER sessions in external state storage.
+pub fn pressure_list(state_dir: Option<PathBuf>) -> Result<Vec<PressureSession>, String> {
+    let ws = FsWorkspaceScanner::new();
+    let cache = NoopAnalysisCache;
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    PressureEngine::new(&ws, &cache, &probe, &store).list()
+}
+
+/// Stage 2: Records a concrete adversarial scenario on an active PRESSURE-COOKER session.
+pub fn pressure_add_scenario(
+    session_id: &str,
+    req: &PressureScenarioRequest,
+    state_dir: Option<PathBuf>,
+) -> Result<AdversarialScenario, String> {
+    let ws = FsWorkspaceScanner::new();
+    let cache = NoopAnalysisCache;
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    PressureEngine::new(&ws, &cache, &probe, &store).add_scenario(session_id, req)
+}
+
+/// Stage 4: Records a Downward Pressure Tribunal perspective challenge & counterargument.
+pub fn pressure_add_tribunal(
+    session_id: &str,
+    req: &PressureTribunalRequest,
+    state_dir: Option<PathBuf>,
+) -> Result<TribunalChallenge, String> {
+    let ws = FsWorkspaceScanner::new();
+    let cache = NoopAnalysisCache;
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    PressureEngine::new(&ws, &cache, &probe, &store).add_tribunal(session_id, req)
+}
+
+/// Stage 5: Registers a substantiated finding with full 11-field schema.
+pub fn pressure_add_finding(
+    session_id: &str,
+    req: &PressureFindingRequest,
+    state_dir: Option<PathBuf>,
+) -> Result<PressureFinding, String> {
+    let ws = FsWorkspaceScanner::new();
+    let cache = NoopAnalysisCache;
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    PressureEngine::new(&ws, &cache, &probe, &store).add_finding(session_id, req)
+}
+
+/// Stage 5 / Principle 4: Applies mandatory disposition (`remediate|accept|defer|reject`).
+pub fn pressure_dispose(
+    session_id: &str,
+    req: &PressureDispositionRequest,
+    state_dir: Option<PathBuf>,
+) -> Result<PressureFinding, String> {
+    let ws = FsWorkspaceScanner::new();
+    let cache = NoopAnalysisCache;
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    PressureEngine::new(&ws, &cache, &probe, &store).dispose_finding(session_id, req)
+}
+
+/// Stage 6: Independent Post-Remediation Assault (enforces `verifier != implementer` + live workspace delta).
+pub fn pressure_verify(
+    session_id: &str,
+    req: &PressureVerifyRequest,
+    state_dir: Option<PathBuf>,
+    cache_dir: Option<PathBuf>,
+    use_cache: bool,
+) -> Result<PostRemediationCheck, String> {
+    let ws = FsWorkspaceScanner::new();
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    if use_cache {
+        let cache = BinaryDiskCache::new(cache_dir);
+        PressureEngine::new(&ws, &cache, &probe, &store).verify_remediation(session_id, req, true)
+    } else {
+        let cache = NoopAnalysisCache;
+        PressureEngine::new(&ws, &cache, &probe, &store).verify_remediation(session_id, req, false)
+    }
+}
+
+/// Stage 7: Recursive Pressure audit of reviewers, auditors, tools, or Pressure-Cooker itself.
+pub fn pressure_recursive(
+    session_id: &str,
+    req: &PressureRecursiveRequest,
+    state_dir: Option<PathBuf>,
+) -> Result<RecursiveAuditEntry, String> {
+    let ws = FsWorkspaceScanner::new();
+    let cache = NoopAnalysisCache;
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    PressureEngine::new(&ws, &cache, &probe, &store).recursive_audit(session_id, req)
+}
+
+/// Stage 8: Authors explicit 8-point Quality Ceiling Determination.
+pub fn pressure_set_ceiling(
+    session_id: &str,
+    req: &PressureCeilingRequest,
+    state_dir: Option<PathBuf>,
+) -> Result<QualityCeilingAnalysis, String> {
+    let ws = FsWorkspaceScanner::new();
+    let cache = NoopAnalysisCache;
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    PressureEngine::new(&ws, &cache, &probe, &store).set_ceiling(session_id, req)
+}
+
+/// Section VI: Evaluates all 7 Termination Conditions, BLAKE3 integrity, and Executive Verdict.
+pub fn pressure_gate(
+    session_id: &str,
+    state_dir: Option<PathBuf>,
+) -> Result<TerminationGateReport, String> {
+    let ws = FsWorkspaceScanner::new();
+    let cache = NoopAnalysisCache;
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    PressureEngine::new(&ws, &cache, &probe, &store).evaluate_gate(session_id)
+}
+
+/// Section VI: Concludes examination once Termination Conditions pass (or with explicit disclosure).
+pub fn pressure_terminate(
+    session_id: &str,
+    req: &PressureTerminateRequest,
+    state_dir: Option<PathBuf>,
+) -> Result<(PressureSession, TerminationGateReport), String> {
+    let ws = FsWorkspaceScanner::new();
+    let cache = NoopAnalysisCache;
+    let probe = FsPressureProbe::new();
+    let store = FsPressureStore::new(state_dir);
+    PressureEngine::new(&ws, &cache, &probe, &store).terminate(session_id, req)
+}
+
+/// Atomically writes a rendered 14-section PRESSURE-COOKER Final Dossier to disk.
+pub fn pressure_write_dossier_file(path: &Path, content: &str) -> Result<(), String> {
+    write_pressure_dossier_atomic(path, content)
 }

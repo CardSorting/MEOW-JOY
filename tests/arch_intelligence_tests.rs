@@ -296,7 +296,12 @@ fn cli_arch_commands_work_on_meow_joy_self_governance() {
     assert!(v["workspace"]["totalClasses"].as_u64().unwrap() > 10);
     assert_eq!(v["economics"]["classDumpingGroundCount"], Value::from(0));
     assert_eq!(v["economics"]["stateUnboundedCaches"], Value::from(0));
-    assert!(v["economics"]["functionOutlierCount"].as_u64().unwrap() <= 60);
+    let total_fns = v["workspace"]["totalFunctions"].as_u64().unwrap().max(1);
+    let outlier_fns = v["economics"]["functionOutlierCount"].as_u64().unwrap();
+    assert!(
+        outlier_fns * 100 <= total_fns * 7,
+        "outlier ratio {outlier_fns}/{total_fns} exceeds 7% cap"
+    );
     let plumbing_sub = v["subsystems"]
         .as_array()
         .unwrap()

@@ -5,19 +5,20 @@
 use crate::domain::interfaces::{
     IWorkspaceScanner, ScannedFileEntry, ScannedWorkspace, StabilityConfig,
 };
+use crate::infrastructure::sharded_cache::{DEFAULT_SHARD_COUNT, ShardedLruCache};
 use crate::plumbing::path_utils::{extension_of, matches_glob_pattern, normalize_slashes};
 use crate::plumbing::rot_healer::blake3_hex;
 use ignore::WalkBuilder;
 use rayon::prelude::*;
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{OnceLock, RwLock};
 use std::time::UNIX_EPOCH;
 
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024; // 8 MB safety ceiling per source file
 const MAX_STAT_CACHE_FILES: usize = 16_384;
+const MAX_STAT_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 static FILE_L1_HITS: AtomicU64 = AtomicU64::new(0);
 static FILE_L1_MISSES: AtomicU64 = AtomicU64::new(0);
@@ -30,9 +31,11 @@ struct CachedScannedFile {
     content: String,
 }
 
-fn hot_file_cache() -> &'static RwLock<HashMap<PathBuf, CachedScannedFile>> {
-    static CACHE: OnceLock<RwLock<HashMap<PathBuf, CachedScannedFile>>> = OnceLock::new();
-    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+fn hot_file_cache() -> &'static ShardedLruCache<CachedScannedFile> {
+    static CACHE: OnceLock<ShardedLruCache<CachedScannedFile>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        ShardedLruCache::new(DEFAULT_SHARD_COUNT, MAX_STAT_CACHE_FILES, MAX_STAT_CACHE_BYTES)
+    })
 }
 
 fn meta_stat_stamp(meta: &fs::Metadata) -> (u64, u128) {
@@ -45,28 +48,24 @@ fn meta_stat_stamp(meta: &fs::Metadata) -> (u64, u128) {
     (meta.len(), mtime_ns)
 }
 
-/// Evicts a specific file path from the L1 stat-verified scan cache.
+/// Evicts a specific file path from the 16-shard L1 stat-verified scan cache.
 pub fn evict_scanned_file_cache(path: &Path) {
-    if let Ok(mut guard) = hot_file_cache().write() {
-        guard.remove(path);
-        if let Ok(canon) = fs::canonicalize(path) {
-            guard.remove(&canon);
-        }
+    hot_file_cache().remove(&path.to_string_lossy());
+    if let Ok(canon) = fs::canonicalize(path) {
+        hot_file_cache().remove(&canon.to_string_lossy());
     }
 }
 
-/// Clears the process-wide L1 stat-verified scan cache.
+/// Clears the process-wide 16-shard L1 stat-verified scan cache.
 pub fn clear_scanned_file_cache() {
-    if let Ok(mut guard) = hot_file_cache().write() {
-        guard.clear();
-    }
+    hot_file_cache().clear();
 }
 
-/// Returns `(cached_files, l1_hits, l1_misses)` for the stat-verified file scanner cache.
+/// Returns `(cached_files, l1_hits, l1_misses)` for the 16-shard stat-verified file scanner cache.
 pub fn scanned_file_cache_stats() -> (usize, u64, u64) {
-    let count = hot_file_cache().read().map(|g| g.len()).unwrap_or(0);
+    let st = hot_file_cache().stats();
     (
-        count,
+        st.entries,
         FILE_L1_HITS.load(Ordering::Relaxed),
         FILE_L1_MISSES.load(Ordering::Relaxed),
     )
@@ -155,21 +154,20 @@ impl IWorkspaceScanner for FsWorkspaceScanner {
                 .into_par_iter()
                 .filter_map(|(abs_path, rel, ext, stamp)| {
                     if let Some((len, mtime_ns)) = stamp {
-                        if let Ok(guard) = hot_file_cache().read() {
-                            if let Some(hit) = guard.get(&abs_path) {
-                                if hit.file_len == len && hit.mtime_ns == mtime_ns {
-                                    FILE_L1_HITS.fetch_add(1, Ordering::Relaxed);
-                                    return Some((
-                                        ScannedFileEntry {
-                                            relative_path: rel,
-                                            extension: ext,
-                                            content_hash: hit.content_hash.clone(),
-                                            byte_len: hit.content.len(),
-                                            content: hit.content.clone(),
-                                        },
-                                        None,
-                                    ));
-                                }
+                        let key = abs_path.to_string_lossy();
+                        if let Some(hit) = hot_file_cache().get(&key) {
+                            if hit.file_len == len && hit.mtime_ns == mtime_ns {
+                                FILE_L1_HITS.fetch_add(1, Ordering::Relaxed);
+                                return Some((
+                                    ScannedFileEntry {
+                                        relative_path: rel,
+                                        extension: ext,
+                                        content_hash: hit.content_hash,
+                                        byte_len: hit.content.len(),
+                                        content: hit.content,
+                                    },
+                                    None,
+                                ));
                             }
                         }
                     }
@@ -219,14 +217,14 @@ impl IWorkspaceScanner for FsWorkspaceScanner {
             }
         }
         if !misses_to_cache.is_empty() {
-            if let Ok(mut guard) = hot_file_cache().write() {
-                if guard.len().saturating_add(misses_to_cache.len()) > MAX_STAT_CACHE_FILES {
-                    guard.clear();
-                }
-                for (p, item) in misses_to_cache {
-                    guard.insert(p, item);
-                }
-            }
+            let batch: Vec<(String, CachedScannedFile, usize)> = misses_to_cache
+                .into_iter()
+                .map(|(p, item)| {
+                    let bytes = item.content.len().max(64);
+                    (p.to_string_lossy().into_owned(), item, bytes)
+                })
+                .collect();
+            hot_file_cache().insert_batch(batch);
         }
 
         files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));

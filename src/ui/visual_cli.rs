@@ -59,7 +59,7 @@ fn run_skills_list(json: bool) -> ExitCode {
 fn run_skills_show(name: &str, references: bool, json: bool) -> ExitCode {
     let Some(doc) = crate::skill_get(name, references) else {
         emit_cli_error(&format!(
-            "unknown skill `{name}` (available: trust-integrity, visual-docs, dogfood-qa)"
+            "unknown skill `{name}` (available: trust-integrity, visual-docs, dogfood-qa, zenith-long-horizon, pressure-cooker)"
         ));
         return ExitCode::from(2);
     };

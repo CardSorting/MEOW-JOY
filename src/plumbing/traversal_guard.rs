@@ -280,8 +280,16 @@ pub fn parse_gitignore_dir_patterns(content: &str) -> (Vec<String>, Vec<String>)
     (filtered_d, filtered_p)
 }
 
+#[inline]
+fn rel_matches_dir_prefix(clean_rel: &str, prefix: &str) -> bool {
+    clean_rel == prefix
+        || (clean_rel.len() > prefix.len()
+            && clean_rel.as_bytes()[prefix.len()] == b'/'
+            && clean_rel.starts_with(prefix))
+}
+
 /// Returns `true` if a directory `(name, rel_path)` matches parsed `.gitignore` directory rules
-/// and is NOT exempted by a `!negation` rule.
+/// and is NOT exempted by a `!negation` rule. Zero-allocation hot-path matcher.
 pub fn matches_gitignore_dir_with_negations(
     name: &str,
     rel_path: &str,
@@ -294,7 +302,7 @@ pub fn matches_gitignore_dir_with_negations(
     if negated_names.iter().any(|n| n == name)
         || negated_prefixes
             .iter()
-            .any(|p| clean_rel == p.as_str() || clean_rel.starts_with(&format!("{p}/")))
+            .any(|p| rel_matches_dir_prefix(clean_rel, p))
     {
         return false;
     }
@@ -303,7 +311,7 @@ pub fn matches_gitignore_dir_with_negations(
     }
     rel_prefixes
         .iter()
-        .any(|p| clean_rel == p.as_str() || clean_rel.starts_with(&format!("{p}/")))
+        .any(|p| rel_matches_dir_prefix(clean_rel, p))
 }
 
 /// Returns `true` if a directory `(name, rel_path)` matches parsed `.gitignore` directory rules.

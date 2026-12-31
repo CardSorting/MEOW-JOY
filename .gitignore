@@ -2,6 +2,8 @@
 .meow-cache/
 .meow-state/
 .joy-state/
+.meow-sweep-trash-*
+.heav3ns-sweep-trash-*
 Cargo.lock
 *.swp
 .DS_Store

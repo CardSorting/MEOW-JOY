@@ -307,6 +307,7 @@ fn run_dossier(session_id: &str, out: Option<PathBuf>, json_out: bool, state_dir
     ExitCode::SUCCESS
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_invoke(
     target: &str,
     level: &str,

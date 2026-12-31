@@ -12,6 +12,7 @@ use crate::domain::sweep_models::{
     SweepRollbackSnapshot, SweepTelemetry, WorkspaceSweepReport,
 };
 use crate::domain::sweep_rules::{SweepAnalysisInput, analyze_workspace_tests};
+use crate::plumbing::hash_utils::now_ms;
 use crate::plumbing::oxc_analyzer::{analyze_js_ts_file, is_oxc_supported_extension};
 use crate::plumbing::path_utils::{
     is_test_file_path, normalize_slashes, resolve_workspace_import_target,
@@ -222,8 +223,9 @@ impl<'a, S: IWorkspaceScanner, K: ISweepStore> SuiteSweeper<'a, S, K> {
         }
 
         let snap_seed = format!(
-            "{}|{}|{}",
+            "{}|{}|{}|{}",
             root_dir,
+            now_ms(),
             applied_ids.join(","),
             snapshot_files
                 .iter()
@@ -241,10 +243,23 @@ impl<'a, S: IWorkspaceScanner, K: ISweepStore> SuiteSweeper<'a, S, K> {
         };
         self.store.save_snapshot(&snapshot)?;
 
-        // 2. Apply surgical edits
+        // 2. Apply surgical edits with atomic partial-write rollback on any failure
         let files_modified = updated_contents.len();
-        for (rel_path, new_content) in &updated_contents {
-            self.scanner.write_file(root_dir, rel_path, new_content)?;
+        for (idx, (rel_path, new_content)) in updated_contents.iter().enumerate() {
+            if let Err(write_err) = self.scanner.write_file(root_dir, rel_path, new_content) {
+                for prev in snapshot.files.iter().take(idx) {
+                    let _ = self.scanner.write_file(
+                        root_dir,
+                        &prev.relative_path,
+                        &prev.original_content,
+                    );
+                }
+                snapshot.status = "write_error_rolled_back".to_string();
+                let _ = self.store.save_snapshot(&snapshot);
+                return Err(format!(
+                    "Aborted sweep apply while writing '{rel_path}' (restored {idx} prior file(s)): {write_err}"
+                ));
+            }
         }
 
         // 3. Verify & auto-rollback on failure
@@ -445,43 +460,53 @@ impl<'a, S: IWorkspaceScanner, K: ISweepStore> SuiteSweeper<'a, S, K> {
         }
         let extract_ms = elapsed_ms(extract_start);
 
-        // Workspace-aware blast-radius & unused test helper detection
+        // Workspace-aware blast-radius & unused test helper detection (parallelized with Rayon)
         let analyze_start = Instant::now();
         let known_files: HashSet<String> = scanned
             .files
             .iter()
             .map(|f| f.relative_path.clone())
             .collect();
-        let mut test_file_blast_radius: HashMap<String, Vec<String>> = HashMap::new();
-        for entry in &test_entries {
-            let analysis = if is_oxc_supported_extension(&entry.extension) {
-                analyze_js_ts_file(
-                    &entry.relative_path,
-                    &entry.extension,
-                    &entry.content,
-                    Some(entry.content_hash.clone()),
-                )
-            } else {
-                analyze_polyglot_file(
-                    &entry.relative_path,
-                    &entry.extension,
-                    &entry.content,
-                    Some(entry.content_hash.clone()),
-                )
-            };
-            for imp in &analysis.imports {
-                if let Some(target) = resolve_workspace_import_target(
-                    &entry.relative_path,
-                    &imp.specifier,
-                    &known_files,
-                ) {
-                    if target != entry.relative_path {
-                        test_file_blast_radius
-                            .entry(target)
-                            .or_default()
-                            .push(entry.relative_path.clone());
+        let edges_per_file: Vec<Vec<(String, String)>> = test_entries
+            .par_iter()
+            .map(|entry| {
+                let analysis = if is_oxc_supported_extension(&entry.extension) {
+                    analyze_js_ts_file(
+                        &entry.relative_path,
+                        &entry.extension,
+                        &entry.content,
+                        Some(entry.content_hash.clone()),
+                    )
+                } else {
+                    analyze_polyglot_file(
+                        &entry.relative_path,
+                        &entry.extension,
+                        &entry.content,
+                        Some(entry.content_hash.clone()),
+                    )
+                };
+                let mut local_edges = Vec::new();
+                for imp in &analysis.imports {
+                    if let Some(target) = resolve_workspace_import_target(
+                        &entry.relative_path,
+                        &imp.specifier,
+                        &known_files,
+                    ) {
+                        if target != entry.relative_path {
+                            local_edges.push((target, entry.relative_path.clone()));
+                        }
                     }
                 }
+                local_edges
+            })
+            .collect();
+        let mut test_file_blast_radius: HashMap<String, Vec<String>> = HashMap::new();
+        for local_edges in edges_per_file {
+            for (target, caller) in local_edges {
+                test_file_blast_radius
+                    .entry(target)
+                    .or_default()
+                    .push(caller);
             }
         }
         for callers in test_file_blast_radius.values_mut() {

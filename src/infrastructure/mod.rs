@@ -7,6 +7,7 @@ pub mod disk_cache;
 pub mod docs_scanner;
 pub mod fs_scanner;
 pub mod hygiene_discovery;
+pub mod hygiene_fs;
 pub mod hygiene_ops;
 pub mod hygiene_surgical;
 pub mod hygiene_sweeper;

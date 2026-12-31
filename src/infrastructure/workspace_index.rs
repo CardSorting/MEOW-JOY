@@ -163,24 +163,27 @@ pub fn invalidate_all_workspace_caches() {
 fn merge_dir_gitignore(
     dir: &Path,
     dir_rel: &str,
-    parent: &ScopedGitignoreRules,
+    parent: &Arc<ScopedGitignoreRules>,
     dir_stamps: &mut Vec<(PathBuf, Option<SystemTime>)>,
-) -> ScopedGitignoreRules {
+) -> Arc<ScopedGitignoreRules> {
     let gi_path = dir.join(".gitignore");
     let Ok(meta) = fs::symlink_metadata(&gi_path) else {
-        return parent.clone();
+        return Arc::clone(parent);
     };
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 64 * 1024 {
-        return parent.clone();
+        return Arc::clone(parent);
     }
     if dir_stamps.len() < MAX_VERIFIED_DIR_STAMPS {
         dir_stamps.push((gi_path.clone(), meta.modified().ok()));
     }
     let Ok(raw) = fs::read_to_string(&gi_path) else {
-        return parent.clone();
+        return Arc::clone(parent);
     };
     let (d, p, nd, np) = parse_gitignore_dir_rules(&raw);
-    let mut merged = parent.clone();
+    if d.is_empty() && p.is_empty() && nd.is_empty() && np.is_empty() {
+        return Arc::clone(parent);
+    }
+    let mut merged = (**parent).clone();
     merged.dir_names.extend(d);
     merged.negated_names.extend(nd);
     let prefix_join = |item: String| -> String {
@@ -194,7 +197,7 @@ fn merge_dir_gitignore(
     merged
         .negated_prefixes
         .extend(np.into_iter().map(prefix_join));
-    merged
+    Arc::new(merged)
 }
 
 /// Returns a kernel-mtime-verified, `.gitignore`-aware (including nested `.gitignore` & `!negations`),
@@ -248,14 +251,10 @@ where
         dir_stamps.push((gm, mtime));
     }
 
-    let root_rules = merge_dir_gitignore(
-        &canon_root,
-        "",
-        &ScopedGitignoreRules::default(),
-        &mut dir_stamps,
-    );
+    let empty_rules = Arc::new(ScopedGitignoreRules::default());
+    let root_rules = merge_dir_gitignore(&canon_root, "", &empty_rules, &mut dir_stamps);
     let mut budget = TraversalBudget::new(30_000, 0, 0);
-    let mut stack: Vec<(PathBuf, String, usize, ScopedGitignoreRules)> =
+    let mut stack: Vec<(PathBuf, String, usize, Arc<ScopedGitignoreRules>)> =
         vec![(canon_root.clone(), String::new(), 0, root_rules)];
 
     while let Some((dir, dir_rel, depth, rules)) = stack.pop() {
@@ -281,7 +280,12 @@ where
             if ft.is_symlink() {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let name_os = entry.file_name();
+            let name_cow = name_os.to_string_lossy();
+            if ft.is_dir() && is_ignored_workspace_dir(name_cow.as_ref()) {
+                continue;
+            }
+            let name = name_cow.into_owned();
             let path = entry.path();
             let rel = if dir_rel.is_empty() {
                 name.clone()
@@ -289,16 +293,14 @@ where
                 format!("{dir_rel}/{name}")
             };
             if ft.is_dir() {
-                if is_ignored_workspace_dir(&name)
-                    || matches_gitignore_dir_with_negations(
-                        &name,
-                        &rel,
-                        &rules.dir_names,
-                        &rules.rel_prefixes,
-                        &rules.negated_names,
-                        &rules.negated_prefixes,
-                    )
-                    || verify_canonical_non_symlink_access(&path).is_err()
+                if matches_gitignore_dir_with_negations(
+                    &name,
+                    &rel,
+                    &rules.dir_names,
+                    &rules.rel_prefixes,
+                    &rules.negated_names,
+                    &rules.negated_prefixes,
+                ) || verify_canonical_non_symlink_access(&path).is_err()
                 {
                     continue;
                 }

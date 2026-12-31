@@ -5,6 +5,9 @@ use crate::domain::interfaces::{IZenithStore, ZenithSession};
 use crate::infrastructure::state_io::{default_state_subdir, locked_read_json, locked_write_json};
 use std::fs;
 use std::path::PathBuf;
+use std::time::UNIX_EPOCH;
+
+const MAX_RETAINED_ZENITH_SESSIONS: usize = 64;
 
 #[derive(Debug, Clone)]
 pub struct FsZenithStore {
@@ -23,6 +26,45 @@ impl FsZenithStore {
         let safe = sanitize_session_id(session_id)?;
         Ok(self.state_root.join(format!("{safe}.json")))
     }
+    fn prune_old_sessions(&self, keep_id: &str) {
+        let Ok(rd) = fs::read_dir(&self.state_root) else {
+            return;
+        };
+        let mut sessions: Vec<(u128, String, PathBuf)> = Vec::new();
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if !matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("jsonb" | "json")
+            ) {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let mtime = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            sessions.push((mtime, stem.to_string(), path));
+        }
+        if sessions.len() <= MAX_RETAINED_ZENITH_SESSIONS {
+            return;
+        }
+        sessions.sort_by_key(|(mtime, _, _)| *mtime);
+        let excess = sessions.len() - MAX_RETAINED_ZENITH_SESSIONS;
+        for (_, stem, old_path) in sessions.into_iter().take(excess) {
+            if stem == keep_id {
+                continue;
+            }
+            let _ = fs::remove_file(&old_path);
+            let bak = PathBuf::from(format!("{}.bak", old_path.display()));
+            let _ = fs::remove_file(&bak);
+        }
+    }
 }
 
 impl IZenithStore for FsZenithStore {
@@ -33,7 +75,9 @@ impl IZenithStore for FsZenithStore {
 
     fn save_session(&self, session: &ZenithSession) -> Result<(), String> {
         let path = self.session_file(&session.id)?;
-        locked_write_json(&path, &self.state_root.join("zenith.lock"), session)
+        locked_write_json(&path, &self.state_root.join("zenith.lock"), session)?;
+        self.prune_old_sessions(&session.id);
+        Ok(())
     }
 
     fn list_sessions(&self) -> Result<Vec<ZenithSession>, String> {

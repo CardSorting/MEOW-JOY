@@ -6,7 +6,7 @@ use crate::domain::interfaces::{
     IWorkspaceScanner, ScannedFileEntry, ScannedWorkspace, StabilityConfig,
 };
 use crate::infrastructure::sharded_cache::{DEFAULT_SHARD_COUNT, ShardedLruCache};
-use crate::plumbing::path_utils::{extension_of, matches_glob_pattern, normalize_slashes};
+use crate::plumbing::path_utils::{matches_glob_pattern, normalize_slashes};
 use crate::plumbing::rot_healer::blake3_hex;
 use ignore::WalkBuilder;
 use rayon::prelude::*;
@@ -119,6 +119,12 @@ impl IWorkspaceScanner for FsWorkspaceScanner {
             .git_exclude(true)
             .add_custom_ignore_filename(".joyignore");
 
+        let clean_excludes: Vec<String> = config
+            .exclude
+            .iter()
+            .map(|p| normalize_slashes(p))
+            .collect();
+
         type CandidatePath = (PathBuf, String, String, Option<(u64, u128)>);
         let mut candidate_paths: Vec<CandidatePath> = Vec::new();
         for entry in builder.build().flatten() {
@@ -130,11 +136,10 @@ impl IWorkspaceScanner for FsWorkspaceScanner {
                 continue;
             };
             let rel = normalize_slashes(&rel_os.to_string_lossy());
-            if is_excluded(&rel, &config.exclude) {
+            let Some(ext_static) = scannable_extension_of(&rel) else {
                 continue;
-            }
-            let ext = extension_of(&rel);
-            if !SCANNABLE_EXTENSIONS.contains(&ext.as_str()) {
+            };
+            if is_excluded_normalized(&rel, &clean_excludes) {
                 continue;
             }
             let stamp = entry.metadata().ok().map(|m| meta_stat_stamp(&m));
@@ -143,7 +148,7 @@ impl IWorkspaceScanner for FsWorkspaceScanner {
                     continue;
                 }
             }
-            candidate_paths.push((path.to_path_buf(), rel, ext, stamp));
+            candidate_paths.push((path.to_path_buf(), rel, ext_static.to_string(), stamp));
         }
 
         let skipped_binary = AtomicUsize::new(0);
@@ -260,19 +265,51 @@ impl IWorkspaceScanner for FsWorkspaceScanner {
     }
 }
 
-fn is_excluded(rel_path: &str, excludes: &[String]) -> bool {
-    for pat in excludes {
-        let clean_pat = normalize_slashes(pat);
-        if clean_pat.starts_with("*.") {
-            let suffix = &clean_pat[1..];
+/// Zero-allocation scannable extension matcher (avoids per-file lowercase `String` allocation).
+#[inline]
+fn scannable_extension_of(rel_path: &str) -> Option<&'static str> {
+    let base = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    let dot = base.rfind('.')?;
+    let raw_ext = &base[dot..];
+    SCANNABLE_EXTENSIONS
+        .iter()
+        .copied()
+        .find(|ext| ext.eq_ignore_ascii_case(raw_ext))
+}
+
+/// Zero-allocation exclusion matcher operating on pre-normalized patterns.
+fn is_excluded_normalized(rel_path: &str, clean_excludes: &[String]) -> bool {
+    for pat in clean_excludes {
+        if let Some(suffix) = pat.strip_prefix('*') {
             if rel_path.ends_with(suffix) {
                 return true;
             }
-        } else if rel_path == clean_pat
-            || rel_path.starts_with(&format!("{clean_pat}/"))
-            || rel_path.contains(&format!("/{clean_pat}/"))
-            || matches_glob_pattern(rel_path, &clean_pat)
+            continue;
+        }
+        if rel_path == pat {
+            return true;
+        }
+        // Prefix match (`pat/...`) without allocating `format!("{pat}/")`
+        if rel_path.len() > pat.len()
+            && rel_path.as_bytes()[pat.len()] == b'/'
+            && rel_path.starts_with(pat.as_str())
         {
+            return true;
+        }
+        // Interior segment match (`.../pat/...`) without allocating `format!("/{pat}/")`
+        if !pat.is_empty() && !pat.contains('*') && !pat.contains('?') {
+            let mut rest = rel_path;
+            while let Some(pos) = rest.find(pat.as_str()) {
+                let before_ok = pos == 0 || rest.as_bytes()[pos - 1] == b'/';
+                let end = pos + pat.len();
+                let after_ok = end == rest.len() || rest.as_bytes()[end] == b'/';
+                if before_ok && after_ok {
+                    return true;
+                }
+                rest = &rest[pos + 1..];
+            }
+        }
+        if matches_glob_pattern(rel_path, pat) {
             return true;
         }
     }

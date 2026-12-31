@@ -113,38 +113,50 @@ pub fn required_project_markers_for_cache_dir(dir_name: &str) -> &'static [&'sta
 
 /// Validates that a relative path candidate is strictly confined inside a workspace and never
 /// targets repository metadata, source trees, or parent traversal segments.
+/// Zero-allocation byte/segment scanner safe for tight directory-walk hot loops.
 pub fn is_safe_relative_sweep_path(rel: &str) -> bool {
     let trimmed = rel.trim();
-    if trimmed.is_empty()
+    let bytes = trimmed.as_bytes();
+    if bytes.is_empty()
+        || bytes[0] == b'/'
+        || bytes[0] == b'\\'
+        || bytes.contains(&0)
         || trimmed == "."
         || trimmed == ".."
-        || trimmed.starts_with('/')
-        || trimmed.starts_with('\\')
-        || trimmed.contains('\0')
     {
         return false;
     }
-    let normalized = trimmed.replace('\\', "/");
-    let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
-    if parts.is_empty() {
-        return false;
-    }
-    for seg in &parts {
-        if *seg == "." || *seg == ".." {
+    let mut first: Option<&str> = None;
+    let mut seg_count = 0usize;
+    for seg in trimmed.split(['/', '\\']) {
+        if seg.is_empty() {
+            continue;
+        }
+        if seg == "." || seg == ".." || seg == ".git" {
             return false;
         }
+        if first.is_none() {
+            first = Some(seg);
+        }
+        seg_count += 1;
     }
-    let first = parts[0];
+    let Some(first) = first else {
+        return false;
+    };
     if matches!(
         first,
-        ".git" | ".heav3ns" | ".agents" | ".env" | ".github" | ".meow-cache" | ".meow-state"
+        ".git"
+            | ".heav3ns"
+            | ".meow-joy"
+            | ".agents"
+            | ".env"
+            | ".github"
+            | ".meow-cache"
+            | ".meow-state"
     ) {
         return false;
     }
-    if parts.contains(&".git") {
-        return false;
-    }
-    if parts.len() == 1 && matches!(first, "src" | "docs" | "native" | "tests" | "bin") {
+    if seg_count == 1 && matches!(first, "src" | "docs" | "native" | "tests" | "bin") {
         return false;
     }
     true
@@ -224,6 +236,57 @@ pub fn parse_lsof_cwd_output(stdout: &str) -> Option<String> {
         .map(String::from)
 }
 
+/// Zero-allocation parser for batched `lsof -a -p pid1,pid2,... -d cwd -Fn` output.
+/// Pairs each `p<pid>` header with its subsequent `n<cwd>` path record.
+pub fn parse_lsof_batched_cwds(stdout: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let mut current_pid: Option<&str> = None;
+    for line in stdout.lines() {
+        if let Some(pid) = line.strip_prefix('p') {
+            let trimmed = pid.trim();
+            current_pid = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            };
+        } else if let Some(cwd) = line.strip_prefix('n') {
+            let trimmed = cwd.trim();
+            if let (Some(pid), false) = (current_pid, trimmed.is_empty()) {
+                out.push((pid, trimmed));
+            }
+        }
+    }
+    out
+}
+
+/// Computes deterministic capped exponential backoff in milliseconds for consecutive failures.
+pub fn compute_failure_backoff_ms(
+    consecutive_failures: u32,
+    base_backoff_ms: u64,
+    max_backoff_ms: u64,
+) -> u64 {
+    if consecutive_failures == 0 {
+        return 0;
+    }
+    let shift = consecutive_failures.saturating_sub(1).min(8);
+    let mult = 1u64.checked_shl(shift).unwrap_or(256);
+    base_backoff_ms.saturating_mul(mult).min(max_backoff_ms)
+}
+
+/// Returns `true` when `path` looks like an OS ephemeral temporary directory (e.g. `/tmp`,
+/// `/private/tmp`, `/var/folders/.../T/`, or Windows `\AppData\Local\Temp\`).
+pub fn is_ephemeral_temp_workspace_path(path: &str) -> bool {
+    let trimmed = path.trim();
+    trimmed.starts_with("/tmp/")
+        || trimmed == "/tmp"
+        || trimmed.starts_with("/private/tmp/")
+        || trimmed == "/private/tmp"
+        || trimmed.starts_with("/var/folders/")
+        || trimmed.starts_with("/private/var/folders/")
+        || trimmed.contains("/T/.tmp")
+        || trimmed.contains("\\AppData\\Local\\Temp\\")
+}
+
 /// Parses a Cargo hashed artifact filename inside `target/*/deps/` into `(crate_stem, extension_key)`.
 pub fn parse_rust_hashed_artifact_stem(file_name: &str) -> Option<(String, String)> {
     let (base, ext) = match file_name.rfind('.') {
@@ -272,17 +335,49 @@ pub fn normalize_protected_rel_path(raw: &str) -> Option<String> {
     Some(cleaned)
 }
 
+#[inline]
+fn rel_matches_protected_clean(norm: &str, clean_p: &str) -> bool {
+    if norm == clean_p {
+        return true;
+    }
+    norm.len() > clean_p.len()
+        && norm.as_bytes()[clean_p.len()] == b'/'
+        && norm.starts_with(clean_p)
+}
+
 /// Returns `true` if `rel_path` matches or lies inside any configured `protected_paths` entry.
+/// Zero-allocation fast path when `rel_path` and `protected_paths` use normalized `/` separators.
 pub fn is_path_protected(rel_path: &str, protected_paths: &[String]) -> bool {
-    let replaced = rel_path.trim().replace('\\', "/");
-    let norm = replaced.trim_start_matches("./").trim_matches('/');
+    if protected_paths.is_empty() {
+        return false;
+    }
+    let trimmed = rel_path.trim();
+    let owned;
+    let norm = if trimmed.contains('\\') {
+        owned = trimmed.replace('\\', "/");
+        owned.trim_start_matches("./").trim_matches('/')
+    } else {
+        trimmed.trim_start_matches("./").trim_matches('/')
+    };
     if norm.is_empty() {
         return false;
     }
     protected_paths.iter().any(|p| {
-        let Some(clean_p) = normalize_protected_rel_path(p) else {
-            return false;
-        };
-        norm == clean_p || norm.starts_with(&format!("{clean_p}/"))
+        if !p.contains('\\')
+            && !p.starts_with("./")
+            && !p.starts_with('/')
+            && !p.ends_with('/')
+            && !p.contains("..")
+            && !p.contains('\0')
+            && !p.is_empty()
+            && p.trim() == p
+        {
+            rel_matches_protected_clean(norm, p)
+        } else {
+            let Some(clean_p) = normalize_protected_rel_path(p) else {
+                return false;
+            };
+            rel_matches_protected_clean(norm, &clean_p)
+        }
     })
 }

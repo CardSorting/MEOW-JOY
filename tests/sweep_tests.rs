@@ -419,3 +419,37 @@ def test_identical_two():
         "genuinely identical tests with matching literals should remain safe_to_auto_apply"
     );
 }
+
+#[test]
+fn sweep_store_bounds_snapshot_files_on_disk() {
+    use meow_joy::domain::interfaces::ISweepStore;
+    use meow_joy::domain::sweep_models::SweepRollbackSnapshot;
+    use meow_joy::infrastructure::sweep_store::FsSweepStore;
+
+    let state = TempDir::new().unwrap();
+    let store = FsSweepStore::new(Some(state.path().to_path_buf()));
+
+    for i in 0..72 {
+        let snap = SweepRollbackSnapshot {
+            snapshot_id: format!("snap_{i:04}"),
+            root_dir: "/tmp/ws".to_string(),
+            applied_proposals: vec![format!("sw_{i:04}")],
+            files: Vec::new(),
+            status: "active".to_string(),
+        };
+        store.save_snapshot(&snap).unwrap();
+    }
+
+    let snap_files = fs::read_dir(state.path().join("snapshots"))
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.ends_with(".jsonb") || n.ends_with(".json")
+        })
+        .count();
+    assert!(
+        snap_files <= 64,
+        "sweep store must cap retained snapshots to <= 64, found {snap_files}"
+    );
+}

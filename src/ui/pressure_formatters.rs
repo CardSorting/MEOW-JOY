@@ -3,6 +3,7 @@
 //! - Terminal summary & session listing
 //! - Section VI Termination Gate checklist
 //! - Complete 14-Section Final Dossier Markdown (Section V of PRESSURE-COOKER.MD)
+//!
 //! Hard Invariant: Zero direct I/O; zero `infrastructure` imports.
 
 use crate::domain::pressure_models::{

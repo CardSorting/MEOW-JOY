@@ -19,6 +19,9 @@ use crate::plumbing::security_scanner::DiscoveredAssetKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+const MAX_RETAINED_PRESSURE_SESSIONS: usize = 64;
 
 fn validate_session_id(session_id: &str) -> Result<String, String> {
     let trimmed = session_id.trim();
@@ -52,8 +55,61 @@ impl FsPressureStore {
     fn session_paths(&self, session_id: &str) -> Result<(PathBuf, PathBuf), String> {
         let clean = validate_session_id(session_id)?;
         let json_path = self.state_root.join(format!("{clean}.json"));
-        let lock_path = self.state_root.join(format!("{clean}.lock"));
+        // Single shared lock file eliminates infinite per-session `.lock` file accumulation.
+        let lock_path = self.state_root.join("pressure.lock");
         Ok((json_path, lock_path))
+    }
+
+    fn prune_old_sessions(&self, keep_session_id: &str) {
+        let Ok(rd) = fs::read_dir(&self.state_root) else {
+            return;
+        };
+        let mut sessions: Vec<(u128, String, PathBuf)> = Vec::new();
+        let mut legacy_locks: Vec<(String, PathBuf)> = Vec::new();
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let s = name.to_string_lossy();
+            if s.ends_with(".lock") && s != "pressure.lock" {
+                if let Some(stem) = s.strip_suffix(".lock") {
+                    legacy_locks.push((stem.to_string(), path));
+                }
+                continue;
+            }
+            if !s.ends_with(".jsonb") && !s.ends_with(".json") {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|st| st.to_str()) else {
+                continue;
+            };
+            let mtime = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            sessions.push((mtime, stem.to_string(), path));
+        }
+
+        // Remove obsolete per-session `.lock` files from older versions.
+        for (_, lock_path) in legacy_locks {
+            let _ = fs::remove_file(&lock_path);
+        }
+
+        if sessions.len() <= MAX_RETAINED_PRESSURE_SESSIONS {
+            return;
+        }
+        sessions.sort_by_key(|(mtime, _, _)| *mtime);
+        let excess = sessions.len() - MAX_RETAINED_PRESSURE_SESSIONS;
+        for (_, stem, old_path) in sessions.into_iter().take(excess) {
+            if stem == keep_session_id {
+                continue;
+            }
+            let _ = fs::remove_file(&old_path);
+            let bak = PathBuf::from(format!("{}.bak", old_path.display()));
+            let _ = fs::remove_file(&bak);
+        }
     }
 }
 
@@ -65,7 +121,9 @@ impl IPressureStore for FsPressureStore {
 
     fn save_session(&self, session: &PressureSession) -> Result<(), String> {
         let (path, lock) = self.session_paths(&session.session_id)?;
-        locked_write_json(&path, &lock, session)
+        locked_write_json(&path, &lock, session)?;
+        self.prune_old_sessions(&session.session_id);
+        Ok(())
     }
 
     fn update_session(
@@ -74,7 +132,9 @@ impl IPressureStore for FsPressureStore {
         mutate: &mut dyn FnMut(Option<PressureSession>) -> Result<PressureSession, String>,
     ) -> Result<PressureSession, String> {
         let (path, lock) = self.session_paths(session_id)?;
-        locked_update_optional_json(&path, &lock, mutate)
+        let updated = locked_update_optional_json(&path, &lock, mutate)?;
+        self.prune_old_sessions(&updated.session_id);
+        Ok(updated)
     }
 
     fn list_sessions(&self) -> Result<Vec<PressureSession>, String> {

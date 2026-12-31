@@ -119,16 +119,52 @@ fn build_dir_raw(
 }
 
 /// Discovers and classifies all hygiene candidates under `workspace_root` within `policy.max_walk_entries`.
+/// When `defer_surgical_preview` is `true` (non-audit sweep), skips the dry-run surgical walk so
+/// `execute_pass` performs `surgical_rust_target_pass` exactly once under `.cargo-lock`.
 pub(crate) fn discover_candidates(
     workspace_root: &Path,
     policy: &HygieneSchedulePolicy,
     force: bool,
     disk_pressure: DiskPressureLevel,
+    defer_surgical_preview: bool,
 ) -> (Vec<HygieneArtifactCandidate>, bool) {
     let mut raw_items: Vec<DiscoveredRaw> = Vec::new();
     let mut budget = policy.max_walk_entries;
     let now_secs = current_unix_secs();
     let mut stack: Vec<(PathBuf, usize)> = vec![(workspace_root.to_path_buf(), 0)];
+
+    // Priority pass at depth 0: always discover legacy `.meow-sweep-trash-*` / `.heav3ns-sweep-trash-*`
+    // before deep directory scans can consume the walk budget.
+    if let Ok(rd) = fs::read_dir(workspace_root) {
+        for entry in rd.flatten() {
+            let name_os = entry.file_name();
+            let Some(name_s) = name_os.to_str() else {
+                continue;
+            };
+            if !is_sweep_trash_dir_name(name_s) {
+                continue;
+            }
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() || !ft.is_dir() {
+                continue;
+            }
+            if is_safe_relative_sweep_path(name_s) {
+                raw_items.push(build_dir_raw(
+                    entry.path(),
+                    name_s,
+                    name_s.to_string(),
+                    HygieneArtifactKind::StaleTrashRecovery,
+                    8_000,
+                    &mut budget,
+                    now_secs,
+                    true,
+                    false,
+                ));
+            }
+        }
+    }
 
     while let Some((dir, depth)) = stack.pop() {
         if budget == 0 {
@@ -142,16 +178,10 @@ pub(crate) fn discover_candidates(
                 break;
             }
             budget = budget.saturating_sub(1);
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().to_string();
+            let name_os = entry.file_name();
+            let name_cow = name_os.to_string_lossy();
             if matches!(
-                name.as_str(),
+                name_cow.as_ref(),
                 ".git"
                     | ".heav3ns"
                     | ".meow-joy"
@@ -162,18 +192,28 @@ pub(crate) fn discover_candidates(
             ) {
                 continue;
             }
-            let Ok(rel_buf) = path.strip_prefix(workspace_root) else {
+            // Depth-0 legacy trash dirs were already captured in the priority pass above.
+            if depth == 0 && is_sweep_trash_dir_name(name_cow.as_ref()) {
+                continue;
+            }
+            let Ok(ft) = entry.file_type() else {
                 continue;
             };
-            let rel_str = rel_buf.to_string_lossy().replace('\\', "/");
-
-            if meta.is_dir() {
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                let path = entry.path();
+                let Ok(rel_buf) = path.strip_prefix(workspace_root) else {
+                    continue;
+                };
+                let rel_str = rel_buf.to_string_lossy().replace('\\', "/");
                 let safe = is_safe_relative_sweep_path(&rel_str);
-                if safe && is_sweep_trash_dir_name(&name) {
+                if safe && is_sweep_trash_dir_name(name_cow.as_ref()) {
                     raw_items.push(build_dir_raw(
                         path,
                         &rel_str,
-                        name,
+                        name_cow.into_owned(),
                         HygieneArtifactKind::StaleTrashRecovery,
                         8_000,
                         &mut budget,
@@ -183,12 +223,12 @@ pub(crate) fn discover_candidates(
                     ));
                     continue;
                 }
-                if safe && is_protected_dev_dir_name(&name) {
-                    let kind = classify_dir_kind(&name);
+                if safe && is_protected_dev_dir_name(name_cow.as_ref()) {
+                    let kind = classify_dir_kind(name_cow.as_ref());
                     raw_items.push(build_dir_raw(
                         path,
                         &rel_str,
-                        name,
+                        name_cow.into_owned(),
                         kind,
                         6_000,
                         &mut budget,
@@ -199,14 +239,14 @@ pub(crate) fn discover_candidates(
                     continue;
                 }
                 if safe
-                    && is_known_cache_dir_name(&name)
-                    && parent_has_project_marker(&dir, &name, &path)
+                    && is_known_cache_dir_name(name_cow.as_ref())
+                    && parent_has_project_marker(&dir, name_cow.as_ref(), &path)
                 {
-                    let kind = classify_dir_kind(&name);
+                    let kind = classify_dir_kind(name_cow.as_ref());
                     raw_items.push(build_dir_raw(
                         path,
                         &rel_str,
-                        name,
+                        name_cow.into_owned(),
                         kind,
                         12_000,
                         &mut budget,
@@ -219,21 +259,30 @@ pub(crate) fn discover_candidates(
                 if depth < MAX_DISCOVERY_DEPTH {
                     stack.push((path, depth + 1));
                 }
-            } else if meta.is_file()
-                && is_known_cache_file_name(&name)
-                && is_safe_relative_sweep_path(&rel_str)
-            {
+            } else if ft.is_file() && is_known_cache_file_name(name_cow.as_ref()) {
+                let path = entry.path();
+                let Ok(rel_buf) = path.strip_prefix(workspace_root) else {
+                    continue;
+                };
+                let rel_str = rel_buf.to_string_lossy().replace('\\', "/");
+                if !is_safe_relative_sweep_path(&rel_str) {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
                 let newest_mtime = meta
                     .modified()
                     .ok()
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                     .map(|d| d.as_secs())
                     .unwrap_or(0);
+                let kind = classify_file_kind(name_cow.as_ref());
                 raw_items.push(DiscoveredRaw {
                     full_path: path,
                     rel_path: rel_str,
-                    kind: classify_file_kind(&name),
-                    name,
+                    kind,
+                    name: name_cow.into_owned(),
                     is_dir: false,
                     size_bytes: meta.len(),
                     file_count: 1,
@@ -256,8 +305,15 @@ pub(crate) fn discover_candidates(
     let mut candidates = Vec::with_capacity(raw_items.len());
     for raw in raw_items {
         let clean_rel = raw.rel_path.trim_end_matches('/');
-        let (action, reason, effective_size, effective_files) =
-            evaluate_candidate(&raw, clean_rel, &tracked_set, policy, force, disk_pressure);
+        let (action, reason, effective_size, effective_files) = evaluate_candidate(
+            &raw,
+            clean_rel,
+            &tracked_set,
+            policy,
+            force,
+            disk_pressure,
+            defer_surgical_preview,
+        );
         candidates.push(HygieneArtifactCandidate {
             relative_path: raw.rel_path,
             kind: raw.kind,
@@ -286,6 +342,7 @@ fn evaluate_candidate(
     policy: &HygieneSchedulePolicy,
     force: bool,
     disk_pressure: DiskPressureLevel,
+    defer_surgical_preview: bool,
 ) -> (HygieneCandidateAction, String, u64, usize) {
     if raw.is_trash_recovery {
         return (
@@ -365,6 +422,14 @@ fn evaluate_candidate(
         if raw.size_bytes >= policy.surgical_prune_threshold_bytes
             || raw.age_secs >= policy.min_artifact_age_secs
         {
+            if defer_surgical_preview {
+                return (
+                    HygieneCandidateAction::PruneSurgical,
+                    "Surgical prune of stale incremental & superseded deps".to_string(),
+                    raw.size_bytes,
+                    raw.file_count,
+                );
+            }
             let (prunable_bytes, prunable_files) = surgical_rust_target_pass(
                 &raw.full_path,
                 policy.min_artifact_age_secs,
@@ -465,16 +530,10 @@ pub(crate) fn has_runaway_cache_bloat(
                 break;
             }
             budget = budget.saturating_sub(1);
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() || !meta.is_dir() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().to_string();
+            let name_os = entry.file_name();
+            let name_cow = name_os.to_string_lossy();
             if matches!(
-                name.as_str(),
+                name_cow.as_ref(),
                 ".git"
                     | ".heav3ns"
                     | ".meow-joy"
@@ -488,19 +547,26 @@ pub(crate) fn has_runaway_cache_bloat(
             ) {
                 continue;
             }
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() || !ft.is_dir() {
+                continue;
+            }
+            let path = entry.path();
             let Ok(rel_buf) = path.strip_prefix(workspace_root) else {
                 continue;
             };
             let rel_str = rel_buf.to_string_lossy().replace('\\', "/");
-            if is_sweep_trash_dir_name(&name) && is_safe_relative_sweep_path(&rel_str) {
+            if is_sweep_trash_dir_name(name_cow.as_ref()) && is_safe_relative_sweep_path(&rel_str) {
                 return true;
             }
-            if is_known_cache_dir_name(&name)
+            if is_known_cache_dir_name(name_cow.as_ref())
                 && is_safe_relative_sweep_path(&rel_str)
                 && !is_path_protected(&rel_str, &policy.protected_paths)
-                && parent_has_project_marker(&dir, &name, &path)
+                && parent_has_project_marker(&dir, name_cow.as_ref(), &path)
             {
-                if is_build_dir_actively_locked(&path, &name) {
+                if is_build_dir_actively_locked(&path, name_cow.as_ref()) {
                     continue;
                 }
                 let (sz, _, newest_mtime, _) = measure_dir_accurate(&path, 1_500, &mut budget);

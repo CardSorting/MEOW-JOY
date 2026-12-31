@@ -192,6 +192,36 @@ impl HygieneSchedulePolicy {
             .collect();
         self
     }
+
+    /// Deterministic FNV-1a-64 fingerprint of all policy knobs so audit caches never collide across policies.
+    pub fn policy_fingerprint(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut mix = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        mix(&[
+            u8::from(self.enabled),
+            u8::from(self.sweep_git_gc),
+            u8::from(self.include_node_modules),
+        ]);
+        mix(&self.interval_secs.to_le_bytes());
+        mix(&self.min_artifact_age_secs.to_le_bytes());
+        mix(&self.stale_full_target_age_secs.to_le_bytes());
+        mix(&self.surgical_prune_threshold_bytes.to_le_bytes());
+        mix(&self.reclaim_threshold_bytes.to_le_bytes());
+        mix(&self.max_target_cache_bytes.to_le_bytes());
+        mix(&(self.git_gc_loose_threshold as u64).to_le_bytes());
+        mix(&self.low_disk_free_bytes.to_le_bytes());
+        mix(&(self.max_walk_entries as u64).to_le_bytes());
+        for p in &self.protected_paths {
+            mix(p.as_bytes());
+            mix(&[0]);
+        }
+        h
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,6 +241,8 @@ pub struct HygieneArtifactCandidate {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HygieneLedgerState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_root: Option<String>,
     pub last_sweep_at_ms: u64,
     pub last_audit_at_ms: u64,
     pub last_reclaimed_bytes: u64,

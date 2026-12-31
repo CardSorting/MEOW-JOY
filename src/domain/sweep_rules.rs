@@ -210,23 +210,29 @@ pub fn analyze_workspace_tests(input: SweepAnalysisInput<'_>) -> WorkspaceSweepR
     }
 
     // 4. Semantic overlapping guarantees & cross-language wrapper duplication
-    // Bounded O(N^2) with N <= 400 cap per workspace to keep sweeper strictly sub-50ms
+    // Precompute sorted deduplicated token slices once (O(N)) so the bounded O(N^2) pair loop
+    // performs ZERO heap allocations via linear two-pointer set intersection/union.
     let pair_limit = tests.len().min(400);
+    let precomputed_tokens: Vec<Vec<&str>> = tests[..pair_limit]
+        .iter()
+        .map(sorted_semantic_tokens)
+        .collect();
     for i in 0..pair_limit {
         for j in (i + 1)..pair_limit {
             if paired_pairs.contains(&(i, j)) {
                 continue;
             }
+            let (shared, union) = sorted_slice_overlap(&precomputed_tokens[i], &precomputed_tokens[j]);
+            // Require at least 3 shared meaningful semantic tokens so tiny generic tests don't false-match
+            if shared < 3 || union == 0 {
+                continue;
+            }
             let a = &tests[i];
             let b = &tests[j];
-            let sim = semantic_jaccard(a, b);
+            let sim = shared as f64 / union as f64;
             let cross_lang = a.language != b.language;
             let threshold = if cross_lang { 0.55 } else { 0.72 };
             if sim < threshold {
-                continue;
-            }
-            // Require at least 3 shared meaningful semantic tokens so tiny generic tests don't false-match
-            if shared_semantic_count(a, b) < 3 {
                 continue;
             }
 
@@ -610,29 +616,37 @@ fn pick_primary<'a>(
     if rank_a <= rank_b { (a, b) } else { (b, a) }
 }
 
-fn semantic_token_set(t: &ExtractedTestCase) -> HashSet<&str> {
-    t.assertion_signatures
+fn sorted_semantic_tokens(t: &ExtractedTestCase) -> Vec<&str> {
+    let mut tokens: Vec<&str> = t
+        .assertion_signatures
         .iter()
         .chain(t.subject_tokens.iter())
         .filter(|s| !s.starts_with("mod:"))
         .map(|s| s.as_str())
-        .collect()
+        .collect();
+    tokens.sort_unstable();
+    tokens.dedup();
+    tokens
 }
 
-fn shared_semantic_count(a: &ExtractedTestCase, b: &ExtractedTestCase) -> usize {
-    let sa = semantic_token_set(a);
-    let sb = semantic_token_set(b);
-    sa.intersection(&sb).count()
-}
-
-fn semantic_jaccard(a: &ExtractedTestCase, b: &ExtractedTestCase) -> f64 {
-    let sa = semantic_token_set(a);
-    let sb = semantic_token_set(b);
-    let union = sa.union(&sb).count();
-    if union == 0 {
-        return 0.0;
+/// Zero-allocation two-pointer intersection & union cardinality over sorted deduplicated slices.
+#[inline]
+fn sorted_slice_overlap(a: &[&str], b: &[&str]) -> (usize, usize) {
+    let (mut i, mut j) = (0usize, 0usize);
+    let mut inter = 0usize;
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(b[j]) {
+            std::cmp::Ordering::Equal => {
+                inter += 1;
+                i += 1;
+                j += 1;
+            }
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+        }
     }
-    sa.intersection(&sb).count() as f64 / union as f64
+    let union = a.len() + b.len() - inter;
+    (inter, union)
 }
 
 fn ordered_pair(a: usize, b: usize) -> (usize, usize) {

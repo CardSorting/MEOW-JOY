@@ -13,7 +13,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
-const MAX_RETAINED_AUTO_BASELINES: usize = 64;
+const MAX_RETAINED_AUTO_BASELINES: usize = 16;
+const MAX_RETAINED_DECISIONS: usize = 500;
 
 #[derive(Debug, Clone)]
 pub struct FsArchBaselineStore {
@@ -132,6 +133,10 @@ impl IArchBaselineStore for FsArchBaselineStore {
         let lock = dir.join("decisions.lock");
         locked_update_json::<Vec<RemediationDecision>, _>(&path, &lock, Vec::new, |all| {
             all.push(decision.clone());
+            if all.len() > MAX_RETAINED_DECISIONS {
+                let drop_n = all.len() - MAX_RETAINED_DECISIONS;
+                all.drain(0..drop_n);
+            }
             Ok(())
         })?;
         Ok(())

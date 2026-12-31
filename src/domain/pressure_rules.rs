@@ -472,7 +472,7 @@ pub fn apply_recursive_audit(
     }
 
     let entry = RecursiveAuditEntry {
-        audit_id: stable_pressure_id("RA", &format!("{}:{}:{now_ms}", target_agent, meta_reviewer)),
+        audit_id: stable_pressure_id("RA", &format!("{target_agent}:{meta_reviewer}:{now_ms}")),
         target_role: req.target_role.trim().to_string(),
         target_agent: target_agent.to_string(),
         meta_reviewer: meta_reviewer.to_string(),

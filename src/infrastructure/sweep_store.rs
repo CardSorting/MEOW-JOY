@@ -9,6 +9,11 @@ use crate::plumbing::rot_healer::blake3_hex;
 use crate::plumbing::secret_redactor::{DeterministicSecretRedactor, SafetyPolicy};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+const MAX_KB_DECISIONS: usize = 500;
+const MAX_KB_SNAPSHOT_RECORDS: usize = 32;
+const MAX_SWEEP_SNAPSHOT_FILES: usize = 64;
 
 #[derive(Debug, Clone)]
 pub struct FsSweepStore {
@@ -49,6 +54,42 @@ impl FsSweepStore {
     ) -> Result<(), String> {
         locked_write_json(target, &self.state_root.join("sweep.lock"), value)
     }
+    fn prune_old_snapshots(&self) {
+        let snap_dir = self.state_root.join("snapshots");
+        let Ok(rd) = fs::read_dir(&snap_dir) else {
+            return;
+        };
+        let mut primaries: Vec<(u128, PathBuf)> = Vec::new();
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let s = name.to_string_lossy();
+            if s.contains(".tmp.") || s.ends_with(".bak") {
+                continue;
+            }
+            if !s.ends_with(".jsonb") && !s.ends_with(".json") {
+                continue;
+            }
+            let mtime = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            primaries.push((mtime, path));
+        }
+        if primaries.len() <= MAX_SWEEP_SNAPSHOT_FILES {
+            return;
+        }
+        primaries.sort_by_key(|(mtime, _)| *mtime);
+        let excess = primaries.len() - MAX_SWEEP_SNAPSHOT_FILES;
+        for (_, old_path) in primaries.into_iter().take(excess) {
+            let _ = fs::remove_file(&old_path);
+            let bak = PathBuf::from(format!("{}.bak", old_path.display()));
+            let _ = fs::remove_file(&bak);
+        }
+    }
 }
 
 impl ISweepStore for FsSweepStore {
@@ -67,12 +108,23 @@ impl ISweepStore for FsSweepStore {
 
     fn save_knowledge(&self, root_dir: &str, kb: &SweepKnowledgeBase) -> Result<(), String> {
         let path = self.knowledge_path(root_dir);
-        self.atomic_write_json(&path, kb)
+        let mut bounded = kb.clone();
+        if bounded.decisions.len() > MAX_KB_DECISIONS {
+            let drop_n = bounded.decisions.len() - MAX_KB_DECISIONS;
+            bounded.decisions.drain(0..drop_n);
+        }
+        if bounded.snapshots.len() > MAX_KB_SNAPSHOT_RECORDS {
+            let drop_n = bounded.snapshots.len() - MAX_KB_SNAPSHOT_RECORDS;
+            bounded.snapshots.drain(0..drop_n);
+        }
+        self.atomic_write_json(&path, &bounded)
     }
 
     fn save_snapshot(&self, snapshot: &SweepRollbackSnapshot) -> Result<(), String> {
         let path = self.snapshot_path(&snapshot.snapshot_id)?;
-        self.atomic_write_json(&path, snapshot)
+        self.atomic_write_json(&path, snapshot)?;
+        self.prune_old_snapshots();
+        Ok(())
     }
 
     fn load_snapshot(&self, snapshot_id: &str) -> Result<Option<SweepRollbackSnapshot>, String> {

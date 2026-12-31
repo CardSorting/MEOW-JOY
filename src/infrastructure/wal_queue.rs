@@ -289,7 +289,7 @@ pub fn global_persistence_queue() -> Option<&'static AsyncPersistenceQueue> {
 
 /// Flushes all queued off-lock persistence writes deterministically (call before daemon shutdown or tests).
 pub fn flush_global_persistence_queue() -> bool {
-    global_persistence_queue().map_or(true, AsyncPersistenceQueue::barrier)
+    global_persistence_queue().is_none_or(AsyncPersistenceQueue::barrier)
 }
 
 pub fn global_persistence_queue_stats() -> PersistenceQueueStats {

@@ -44,7 +44,7 @@ fn p_complexity(p: &Value) -> Option<ComplexityJustification> {
     })
 }
 
-fn req_sid<'a>(p: &'a Value) -> Result<&'a str, (String, String)> {
+fn req_sid(p: &Value) -> Result<&str, (String, String)> {
     p_str(p, &["sessionId", "id"])
         .ok_or_else(|| ("INVALID_PARAMS".to_string(), "Missing 'sessionId'".to_string()))
 }

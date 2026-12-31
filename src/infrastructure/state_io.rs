@@ -150,7 +150,30 @@ pub fn write_bytes_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
     write_bytes_atomic_with_backup(target, bytes, false)
 }
 
+struct TempFileGuard {
+    path: Option<PathBuf>,
+}
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.path.take() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
 /// Atomically writes bytes to `target`, optionally rotating the prior clean file to `<target>.bak`.
+/// Uses an RAII `TempFileGuard` so temp files are unconditionally cleaned up on any error or panic.
 pub fn write_bytes_atomic_with_backup(
     target: &Path,
     bytes: &[u8],
@@ -168,14 +191,11 @@ pub fn write_bytes_atomic_with_backup(
     }
     let seq = STATE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = target.with_extension(format!("tmp.{}.{}", std::process::id(), seq));
-    if let Err(e) = fs::write(&tmp, bytes) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Failed to write temp file {tmp:?}: {e}"));
-    }
-    if let Err(e) = fs::rename(&tmp, target) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Failed to persist {target:?} atomically: {e}"));
-    }
+    let mut guard = TempFileGuard::new(tmp.clone());
+    fs::write(&tmp, bytes).map_err(|e| format!("Failed to write temp file {tmp:?}: {e}"))?;
+    fs::rename(&tmp, target)
+        .map_err(|e| format!("Failed to persist {target:?} atomically: {e}"))?;
+    guard.disarm();
     Ok(())
 }
 
@@ -234,15 +254,25 @@ fn read_state_unlocked<T: DeserializeOwned>(target: &Path) -> Result<Option<T>, 
     }
 }
 
-fn write_state_unlocked<T: Serialize>(target: &Path, value: &T) -> Result<(), String> {
+fn write_state_unlocked<T: Serialize>(
+    target: &Path,
+    value: &T,
+    keep_backup: bool,
+) -> Result<(), String> {
     let jb = jsonb_path_for(target);
     let (encoded, _) = encode_jsonb_document(value)?;
-    write_bytes_atomic_with_backup(&jb, &encoded, true)?;
+    write_bytes_atomic_with_backup(&jb, &encoded, keep_backup)?;
     STATE_JSONB_WRITES.fetch_add(1, Ordering::Relaxed);
     // Clean up superseded legacy .json so subsequent reads always hit the compressed .jsonb file
     if target != jb && target.exists() {
         let _ = fs::remove_file(target);
         state_ram_cache().remove(&target.to_string_lossy());
+    }
+    if !keep_backup {
+        let bak = backup_path_for(&jb);
+        if bak.exists() {
+            let _ = fs::remove_file(&bak);
+        }
     }
     if let Some((len, mtime_ns)) = stat_stamp(&jb) {
         let footprint = encoded.len();
@@ -284,7 +314,20 @@ pub fn locked_write_json<T: Serialize>(
     let jb = jsonb_path_for(target);
     let _stripe = stripe_for(&jb).write().unwrap_or_else(|e| e.into_inner());
     let _lock = acquire_lock(lock_path, true)?;
-    write_state_unlocked(target, value)
+    write_state_unlocked(target, value, true)
+}
+
+/// Like `locked_write_json`, but omits `.bak` shadow copies (ideal for ephemeral telemetry ledgers
+/// such as hygiene timestamps to halve inode/disk usage).
+pub fn locked_write_json_no_backup<T: Serialize>(
+    target: &Path,
+    lock_path: &Path,
+    value: &T,
+) -> Result<(), String> {
+    let jb = jsonb_path_for(target);
+    let _stripe = stripe_for(&jb).write().unwrap_or_else(|e| e.into_inner());
+    let _lock = acquire_lock(lock_path, true)?;
+    write_state_unlocked(target, value, false)
 }
 
 /// Performs an atomic read-modify-write `GLXB` v3 `.jsonb` update while holding a single
@@ -307,7 +350,7 @@ where
         None => default_fn(),
     };
     mutate(&mut state)?;
-    write_state_unlocked(target, &state)?;
+    write_state_unlocked(target, &state, true)?;
     Ok(state)
 }
 
@@ -326,6 +369,6 @@ where
     let _lock = acquire_lock(lock_path, true)?;
     let existing = read_state_unlocked::<T>(target)?;
     let next = mutate(existing)?;
-    write_state_unlocked(target, &next)?;
+    write_state_unlocked(target, &next, true)?;
     Ok(next)
 }

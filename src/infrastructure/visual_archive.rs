@@ -11,16 +11,77 @@ use crate::domain::visual_docs::{
     ArchiveBundleStatus, ArchiveSealManifest, ArchiveVerifyReport, ArchivedAssetEntry,
     VisualSweepReport, compute_archive_merkle_root, plan_visual_doc_sweep,
 };
+use crate::infrastructure::hygiene_fs::remove_dir_all_confined_healing;
 use crate::infrastructure::workspace_fs::atomic_write_file_raw;
 use crate::plumbing::path_utils::normalize_slashes;
 use crate::plumbing::rot_healer::blake3_hex;
+use crate::plumbing::traversal_guard::is_ignored_workspace_dir;
+use fs2::FileExt;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SEAL_SCHEMA_VERSION: u32 = 1;
 const MAX_MARKDOWN_REF_SCAN_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_VISUAL_SCAN_ENTRIES: usize = 50_000;
+const MAX_VISUAL_SCAN_DEPTH: usize = 16;
+const MAX_SEAL_ALLOC_ATTEMPTS: u32 = 1_024;
+
+static VISUAL_STAGING_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct ArchiveLockGuard {
+    file: fs::File,
+}
+
+impl Drop for ArchiveLockGuard {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.file);
+    }
+}
+
+struct StagingDirGuard {
+    path: Option<PathBuf>,
+}
+
+impl StagingDirGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for StagingDirGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.path.take() {
+            let _ = remove_dir_all_confined_healing(&p);
+        }
+    }
+}
+
+fn acquire_archive_lock(archive_dir: &Path) -> Result<ArchiveLockGuard, String> {
+    fs::create_dir_all(archive_dir).map_err(|e| {
+        format!(
+            "Failed to create archive dir '{}': {e}",
+            archive_dir.display()
+        )
+    })?;
+    let lock_path = archive_dir.join(".archive.lock");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|e| format!("Failed to open archive lock '{}': {e}", lock_path.display()))?;
+    file.lock_exclusive()
+        .map_err(|e| format!("Failed to lock archive '{}': {e}", lock_path.display()))?;
+    Ok(ArchiveLockGuard { file })
+}
 
 pub fn default_archive_dir(root: &Path) -> PathBuf {
     root.join(".meow-joy-archive").join("docs-visuals")
@@ -65,6 +126,7 @@ pub fn sweep_and_seal_visuals_and_docs(
         });
     }
 
+    let _archive_lock = acquire_archive_lock(&archive_dir)?;
     let staged = stage_candidates_for_archive(&canon_root, &candidates)?;
     let (bundle_dir, manifest) = write_and_seal_bundle(&canon_root, &archive_dir, &staged, reason)?;
 
@@ -142,17 +204,24 @@ fn allocate_bundle_dir(
     archive_dir: &Path,
     epoch_secs: u64,
     merkle_root: &str,
-) -> (String, PathBuf) {
+) -> Result<(String, PathBuf), String> {
     let short_hash = &merkle_root[..merkle_root.len().min(10)];
     let mut seal_id = format!("seal-{epoch_secs}-{short_hash}");
     let mut bundle_dir = archive_dir.join(&seal_id);
-    let mut seq = 1u32;
-    while bundle_dir.exists() {
+    for seq in 1..=MAX_SEAL_ALLOC_ATTEMPTS {
+        if !bundle_dir.exists() {
+            return Ok((seal_id, bundle_dir));
+        }
         seal_id = format!("seal-{epoch_secs}-{short_hash}-{seq}");
         bundle_dir = archive_dir.join(&seal_id);
-        seq += 1;
     }
-    (seal_id, bundle_dir)
+    if !bundle_dir.exists() {
+        return Ok((seal_id, bundle_dir));
+    }
+    Err(format!(
+        "Exhausted {MAX_SEAL_ALLOC_ATTEMPTS} seal allocation slots in '{}'",
+        archive_dir.display()
+    ))
 }
 
 fn write_and_seal_bundle(
@@ -168,18 +237,23 @@ fn write_and_seal_bundle(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let (seal_id, bundle_dir) = allocate_bundle_dir(archive_dir, epoch_secs, &merkle_root);
+    let (seal_id, bundle_dir) = allocate_bundle_dir(archive_dir, epoch_secs, &merkle_root)?;
 
-    fs::create_dir_all(&bundle_dir).map_err(|e| {
+    // Build and seal inside a guarded staging directory so failures/panics NEVER leave
+    // half-written unsealed archive directories behind!
+    let seq = VISUAL_STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
+    let staging_dir = archive_dir.join(format!(".staging-{}-{seq}", std::process::id()));
+    let mut staging_guard = StagingDirGuard::new(staging_dir.clone());
+    fs::create_dir_all(&staging_dir).map_err(|e| {
         format!(
-            "Failed to create sealed archive directory '{}': {e}",
-            bundle_dir.display()
+            "Failed to create archive staging directory '{}': {e}",
+            staging_dir.display()
         )
     })?;
 
     let mut archived_file_paths = Vec::with_capacity(staged.len());
     for (_, entry, payload) in staged {
-        let dest = bundle_dir.join(&entry.archived_rel_path);
+        let dest = staging_dir.join(&entry.archived_rel_path);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| {
                 format!(
@@ -217,7 +291,7 @@ fn write_and_seal_bundle(
         total_bytes,
         entries,
     };
-    let seal_path = bundle_dir.join("SEAL.json");
+    let seal_path = staging_dir.join("SEAL.json");
     let seal_json = serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("Failed to serialize SEAL.json: {e}"))?;
     atomic_write_file_raw(&seal_path, seal_json.as_bytes())?;
@@ -226,6 +300,14 @@ fn write_and_seal_bundle(
         set_file_readonly(p)?;
     }
     set_file_readonly(&seal_path)?;
+
+    fs::rename(&staging_dir, &bundle_dir).map_err(|e| {
+        format!(
+            "Failed to atomically commit sealed bundle '{}': {e}",
+            bundle_dir.display()
+        )
+    })?;
+    staging_guard.disarm();
     Ok((bundle_dir, manifest))
 }
 
@@ -266,9 +348,25 @@ pub fn verify_visual_archive(
 
     let mut bundles = Vec::new();
     for bdir in bundle_dirs {
+        let name = bdir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("unknown");
+        if name.starts_with('.') {
+            continue;
+        }
         let seal_path = bdir.join("SEAL.json");
         if seal_path.is_file() {
             bundles.push(verify_single_bundle(&bdir, &seal_path));
+        } else {
+            bundles.push(ArchiveBundleStatus {
+                seal_id: name.to_string(),
+                bundle_dir: bdir.to_string_lossy().to_string(),
+                verified: false,
+                entry_count: 0,
+                merkle_root: String::new(),
+                issues: vec!["Unsealed archive directory missing SEAL.json".to_string()],
+            });
         }
     }
 
@@ -412,33 +510,34 @@ fn scan_active_docs_and_visuals(
         .unwrap_or_else(|_| archive_dir.to_path_buf());
     let mut all_paths = Vec::new();
     let mut md_files: Vec<(String, String)> = Vec::new();
-    let mut stack = vec![(canon_root.to_path_buf(), String::new())];
+    let mut budget = MAX_VISUAL_SCAN_ENTRIES;
+    let mut stack = vec![(canon_root.to_path_buf(), String::new(), 0usize)];
 
-    while let Some((dir, rel_base)) = stack.pop() {
-        if dir == canon_archive {
+    while let Some((dir, rel_base, depth)) = stack.pop() {
+        if budget == 0 || dir == canon_archive {
             continue;
         }
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
-            let path = entry.path();
-            if path == canon_archive {
+            if budget == 0 {
+                break;
+            }
+            budget = budget.saturating_sub(1);
+            let name_os = entry.file_name();
+            let name = name_os.to_string_lossy();
+            if name.starts_with('.') || name == "out" || is_ignored_workspace_dir(&name) {
                 continue;
             }
-            let Ok(meta) = fs::symlink_metadata(&path) else {
+            let Ok(ft) = entry.file_type() else {
                 continue;
             };
-            if meta.file_type().is_symlink() {
+            if ft.is_symlink() {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.')
-                || matches!(
-                    name.as_str(),
-                    "target" | "node_modules" | "build" | "dist" | "out"
-                )
-            {
+            let path = entry.path();
+            if path == canon_archive {
                 continue;
             }
             let rel = if rel_base.is_empty() {
@@ -446,12 +545,18 @@ fn scan_active_docs_and_visuals(
             } else {
                 format!("{rel_base}/{}", normalize_slashes(&name))
             };
-            if meta.is_dir() {
-                stack.push((path, rel));
-            } else if meta.is_file() {
+            if ft.is_dir() {
+                if depth < MAX_VISUAL_SCAN_DEPTH {
+                    stack.push((path, rel, depth + 1));
+                }
+            } else if ft.is_file() {
+                let is_md = rel.len() >= 3 && rel[rel.len() - 3..].eq_ignore_ascii_case(".md");
                 all_paths.push(rel.clone());
-                if rel.to_ascii_lowercase().ends_with(".md")
-                    && meta.len() <= MAX_MARKDOWN_REF_SCAN_BYTES
+                if is_md
+                    && entry
+                        .metadata()
+                        .map(|m| m.len() <= MAX_MARKDOWN_REF_SCAN_BYTES)
+                        .unwrap_or(false)
                 {
                     if let Ok(content) = fs::read_to_string(&path) {
                         md_files.push((rel, content));

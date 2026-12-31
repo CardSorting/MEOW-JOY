@@ -363,4 +363,23 @@ fn versioned_docs_and_visuals_archive_sweeper_seals_verifies_and_detects_tamperi
             .iter()
             .any(|i| i.contains("BLAKE3 tamper detected"))
     );
+
+    // 6. Verify no stray `.staging-*` dirs were left behind and unsealed dirs fail closed
+    let archive_root = ws.join(".meow-joy-archive/docs-visuals");
+    for entry in fs::read_dir(&archive_root).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.starts_with(".staging-"),
+            "atomic staging dir must never leak: {name}"
+        );
+    }
+    fs::create_dir_all(archive_root.join("seal-unsealed-orphan")).unwrap();
+    let unsealed = meow_joy::visual_verify_archive(ws.to_str().unwrap(), None).unwrap();
+    assert!(!unsealed.passed);
+    assert!(
+        unsealed
+            .bundles
+            .iter()
+            .any(|b| b.issues.iter().any(|i| i.contains("missing SEAL.json")))
+    );
 }

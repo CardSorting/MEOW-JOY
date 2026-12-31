@@ -19,9 +19,16 @@ const NANOS_PER_SEC: u128 = 1_000_000_000;
 
 struct HashedDepArtifact {
     path: PathBuf,
-    hash: String,
     len: u64,
     mtime_nanos: u128,
+}
+
+impl HashedDepArtifact {
+    #[inline]
+    fn cargo_hash(&self) -> Option<&str> {
+        let name = self.path.file_name()?.to_str()?;
+        extract_cargo_hash_suffix(name)
+    }
 }
 
 fn is_cargo_profile_dir(dir: &Path) -> bool {
@@ -133,7 +140,8 @@ pub fn surgical_rust_target_pass(
 
         let deps_dir = prof_dir.join("deps");
         let mut newest_profile_nanos = 0u128;
-        let mut groups: HashMap<(String, String), Vec<HashedDepArtifact>> = HashMap::new();
+        let mut groups: HashMap<(String, String), Vec<HashedDepArtifact>> =
+            HashMap::with_capacity(256);
         if let Ok(deps_meta) = fs::symlink_metadata(&deps_dir) {
             if !deps_meta.file_type().is_symlink() && deps_meta.is_dir() {
                 if let Ok(entries) = fs::read_dir(&deps_dir) {
@@ -142,13 +150,15 @@ pub fn surgical_rust_target_pass(
                             break;
                         }
                         budget = budget.saturating_sub(1);
-                        let p = entry.path();
-                        let Ok(m) = fs::symlink_metadata(&p) else {
+                        let Ok(ft) = entry.file_type() else {
                             continue;
                         };
-                        if m.file_type().is_symlink() || !m.is_file() {
+                        if ft.is_symlink() || !ft.is_file() {
                             continue;
                         }
+                        let Ok(m) = entry.metadata() else {
+                            continue;
+                        };
                         let mtime_nanos = m
                             .modified()
                             .ok()
@@ -158,16 +168,13 @@ pub fn surgical_rust_target_pass(
                         if mtime_nanos > newest_profile_nanos {
                             newest_profile_nanos = mtime_nanos;
                         }
-                        let name = entry.file_name().to_string_lossy().to_string();
+                        let name_os = entry.file_name();
+                        let name = name_os.to_string_lossy();
                         let Some(key) = parse_rust_hashed_artifact_stem(&name) else {
                             continue;
                         };
-                        let hash = extract_cargo_hash_suffix(&name)
-                            .unwrap_or_default()
-                            .to_string();
                         groups.entry(key).or_default().push(HashedDepArtifact {
-                            path: p,
-                            hash,
+                            path: entry.path(),
                             len: m.len(),
                             mtime_nanos,
                         });
@@ -187,13 +194,13 @@ pub fn surgical_rust_target_pass(
                             break;
                         }
                         budget = budget.saturating_sub(1);
-                        let crate_path = crate_entry.path();
-                        let Ok(cm) = fs::symlink_metadata(&crate_path) else {
+                        let Ok(ft) = crate_entry.file_type() else {
                             continue;
                         };
-                        if cm.file_type().is_symlink() || !cm.is_dir() {
+                        if ft.is_symlink() || !ft.is_dir() {
                             continue;
                         }
+                        let crate_path = crate_entry.path();
                         let (bytes, files, newest_nanos, _) =
                             measure_path_bounded_nanos(&crate_path, &mut budget);
                         let age_nanos = now_nanos.saturating_sub(newest_nanos);
@@ -221,8 +228,8 @@ pub fn surgical_rust_target_pass(
                     .then_with(|| b.path.cmp(&a.path))
             });
             if let Some(newest) = versions.first() {
-                if !newest.hash.is_empty() {
-                    live_hashes.insert(newest.hash.clone());
+                if let Some(h) = newest.cargo_hash() {
+                    live_hashes.insert(h.to_string());
                 }
             }
             if versions.len() <= 1 {
@@ -233,16 +240,16 @@ pub fn surgical_rust_target_pass(
                 let in_active_cohort =
                     cohort_window_nanos > 0 && old.mtime_nanos >= cohort_cutoff_nanos;
                 if age_nanos < min_age_nanos || in_active_cohort {
-                    if !old.hash.is_empty() {
-                        live_hashes.insert(old.hash);
+                    if let Some(h) = old.cargo_hash() {
+                        live_hashes.insert(h.to_string());
                     }
                     continue;
                 }
                 if dry_run || fs::remove_file(&old.path).is_ok() {
                     reclaimed_bytes = reclaimed_bytes.saturating_add(old.len);
                     removed_files = removed_files.saturating_add(1);
-                    if !old.hash.is_empty() {
-                        pruned_hashes.insert(old.hash);
+                    if let Some(h) = old.cargo_hash() {
+                        pruned_hashes.insert(h.to_string());
                     }
                 }
             }
@@ -260,7 +267,14 @@ pub fn surgical_rust_target_pass(
                                 break;
                             }
                             budget = budget.saturating_sub(1);
-                            let name = fp_entry.file_name().to_string_lossy().to_string();
+                            let Ok(ft) = fp_entry.file_type() else {
+                                continue;
+                            };
+                            if ft.is_symlink() || !ft.is_dir() {
+                                continue;
+                            }
+                            let name_os = fp_entry.file_name();
+                            let name = name_os.to_string_lossy();
                             let Some(h) = extract_cargo_hash_suffix(&name) else {
                                 continue;
                             };
@@ -268,12 +282,6 @@ pub fn surgical_rust_target_pass(
                                 continue;
                             }
                             let fp_path = fp_entry.path();
-                            let Ok(m) = fs::symlink_metadata(&fp_path) else {
-                                continue;
-                            };
-                            if m.file_type().is_symlink() || !m.is_dir() {
-                                continue;
-                            }
                             let (bytes, files, _, _) =
                                 measure_path_bounded_nanos(&fp_path, &mut budget);
                             if dry_run || remove_dir_all_confined_healing(&fp_path).is_ok() {

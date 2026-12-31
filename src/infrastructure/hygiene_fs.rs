@@ -6,10 +6,12 @@
 
 use crate::domain::hygiene_models::HygieneLedgerState;
 use crate::infrastructure::state_io::{locked_read_json, locked_write_json_no_backup};
+use crate::infrastructure::workspace_fs::canonicalize_best_effort;
 use crate::plumbing::hash_utils::now_ms;
 use crate::plumbing::hygiene_utils::{
-    is_ephemeral_temp_workspace_path, is_safe_relative_sweep_path,
+    is_ephemeral_temp_workspace_path, is_safe_relative_sweep_path, parse_staged_trash_timestamp_ms,
 };
+use crate::plumbing::jsonb::decode_jsonb_or_json;
 use crate::plumbing::rot_healer::blake3_hex;
 use fs2::FileExt;
 use std::fs;
@@ -22,9 +24,10 @@ const MAX_HEALING_DEPTH: usize = 256;
 const MAX_HYGIENE_STATE_WORKSPACES: usize = 128;
 const STALE_STATE_TTL_SECS: u64 = 14 * 24 * 3600;
 const ORPHAN_TMP_AGE_SECS: u64 = 60;
-const ORPHAN_TRASH_AGE_SECS: u64 = 300;
+const ORPHAN_TRASH_AGE_MS: u64 = 30 * 60 * 1_000;
+const MAX_LEDGER_READ_BYTES: u64 = 64 * 1024;
 const STATE_GC_INTERVAL_MS: u64 = 5 * 60 * 1_000;
-const STATE_GC_SCAN_BUDGET: usize = 512;
+const STATE_GC_SCAN_BUDGET: usize = 1_024;
 const EXTERNAL_TRASH_DIR_NAME: &str = ".trash";
 const SHARED_LEDGER_LOCK_NAME: &str = ".ledger.lock";
 
@@ -32,23 +35,19 @@ static TRASH_SEQ: AtomicU64 = AtomicU64::new(1);
 static LAST_STATE_GC_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Non-blocking single-flight kernel lock preventing concurrent sweeps on the same workspace.
-/// 100% safe Rust (zero `unsafe` via `fs2::FileExt`).
 pub struct HygieneLock {
     file: fs::File,
 }
-
 impl Drop for HygieneLock {
     fn drop(&mut self) {
         let _ = fs2::FileExt::unlock(&self.file);
     }
 }
 
-/// Exclusive non-blocking kernel lock guard held across atomic cache-directory renames/prunes
-/// so Cargo/Swift cannot acquire `.cargo-lock` / `.lock` during the TOCTOU window.
+/// Exclusive non-blocking kernel lock guard held across cache renames/prunes (`.cargo-lock` / `.lock`).
 pub struct BuildDirLockGuard {
     file: fs::File,
 }
-
 impl Drop for BuildDirLockGuard {
     fn drop(&mut self) {
         let _ = fs2::FileExt::unlock(&self.file);
@@ -56,22 +55,10 @@ impl Drop for BuildDirLockGuard {
 }
 
 fn try_acquire_existing_flock(lock_file: &Path) -> Result<Option<BuildDirLockGuard>, ()> {
-    let Ok(meta) = fs::symlink_metadata(lock_file) else {
-        return Ok(None);
-    };
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Ok(None);
-    }
-    let Ok(file) = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(lock_file)
-    else {
-        return Err(());
-    };
-    if file.try_lock_exclusive().is_err() {
-        return Err(());
-    }
+    let Ok(meta) = fs::symlink_metadata(lock_file) else { return Ok(None); };
+    if meta.file_type().is_symlink() || !meta.is_file() { return Ok(None); }
+    let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(lock_file) else { return Err(()); };
+    if file.try_lock_exclusive().is_err() { return Err(()); }
     Ok(Some(BuildDirLockGuard { file }))
 }
 
@@ -315,37 +302,57 @@ fn cleanup_orphan_tmp_files_in_dir(dir: &Path, min_age_secs: u64) {
 
 fn dir_lock_is_held(dir: &Path) -> bool {
     let lock_path = dir.join("hygiene.lock");
-    if fs::symlink_metadata(&lock_path).is_err() {
-        return false;
-    }
-    let Ok(file) = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-    else {
-        return true;
-    };
+    if fs::symlink_metadata(&lock_path).is_err() { return false; }
+    let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(&lock_path) else { return true; };
     match file.try_lock_exclusive() {
-        Ok(()) => {
-            let _ = fs2::FileExt::unlock(&file);
-            false
-        }
+        Ok(()) => { let _ = fs2::FileExt::unlock(&file); false }
         Err(_) => true,
     }
 }
 
-fn read_ledger_workspace_root(base: &Path, dir: &Path) -> (bool, Option<String>) {
-    let path = dir.join("hygiene_state.json");
+enum LedgerProbe {
+    Missing,
+    Corrupt,
+    Valid(Option<String>),
+}
+
+/// Lock-free, RAM-cache-bypassing bounded ledger probe used ONLY during state-root GC after
+/// verifying `!dir_lock_is_held(dir)`. Avoids evicting hot L1 state cache entries and avoids
+/// 1,000+ OS lock acquisitions while also detecting corrupt/truncated ledgers for immediate cleanup.
+fn probe_ledger_for_gc(dir: &Path) -> LedgerProbe {
     let jb = dir.join("hygiene_state.jsonb");
-    if !jb.is_file() && !path.is_file() {
-        return (false, None);
+    let json = dir.join("hygiene_state.json");
+    let target = if jb.is_file() {
+        &jb
+    } else if json.is_file() {
+        &json
+    } else {
+        return LedgerProbe::Missing;
+    };
+    let Ok(meta) = fs::symlink_metadata(target) else {
+        return LedgerProbe::Missing;
+    };
+    if meta.file_type().is_symlink() || meta.len() == 0 || meta.len() > MAX_LEDGER_READ_BYTES {
+        return LedgerProbe::Corrupt;
     }
-    let lock = base.join(SHARED_LEDGER_LOCK_NAME);
-    let ws = locked_read_json::<HygieneLedgerState>(&path, &lock)
-        .ok()
-        .flatten()
-        .and_then(|l| l.workspace_root);
-    (true, ws)
+    let Ok(bytes) = fs::read(target) else {
+        return LedgerProbe::Corrupt;
+    };
+    match decode_jsonb_or_json::<HygieneLedgerState>(&bytes) {
+        Ok(ledger) => LedgerProbe::Valid(ledger.workspace_root),
+        Err(_) => LedgerProbe::Corrupt,
+    }
+}
+
+/// Checks whether a staged external trash entry from ANOTHER workspace is truly stale using the
+/// embedded `staged_at_ms` timestamp in `<ws_hash>-<pid>-<staged_at_ms>-<seq>` (immune to
+/// POSIX `rename()` preserving the source `target/` directory's old mtime!).
+fn is_external_trash_entry_stale(name: &str, path: &Path, now_ms_val: u64) -> bool {
+    if let Some(staged_ms) = parse_staged_trash_timestamp_ms(name) {
+        return now_ms_val.saturating_sub(staged_ms) >= ORPHAN_TRASH_AGE_MS;
+    }
+    let age_secs = entry_age_secs(path, now_ms_val / 1_000);
+    age_secs >= ORPHAN_TRASH_AGE_MS / 1_000
 }
 
 /// Bounded self-pruning garbage collector for the external hygiene state root.
@@ -384,9 +391,11 @@ pub fn prune_hygiene_state_root(
     };
 
     let mut pruned = 0usize;
+    let mut scanned = 0usize;
     let mut survivors: Vec<(u64, PathBuf)> = Vec::new();
 
     for entry in rd.flatten().take(scan_limit) {
+        scanned += 1;
         let Ok(ft) = entry.file_type() else {
             continue;
         };
@@ -424,16 +433,18 @@ pub fn prune_hygiene_state_root(
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let age_secs = now_secs.saturating_sub(mtime_secs);
-        let (has_ledger, ws_root) = read_ledger_workspace_root(&base, &path);
+        let should_prune = match probe_ledger_for_gc(&path) {
+            LedgerProbe::Missing | LedgerProbe::Corrupt => age_secs >= ORPHAN_TMP_AGE_SECS,
+            LedgerProbe::Valid(ws_root) => {
+                let dead_workspace = ws_root.as_deref().is_some_and(|ws| {
+                    !Path::new(ws).exists()
+                        || (is_ephemeral_temp_workspace_path(ws) && age_secs >= ORPHAN_TMP_AGE_SECS)
+                });
+                dead_workspace || age_secs >= STALE_STATE_TTL_SECS
+            }
+        };
 
-        let dead_workspace = ws_root.as_deref().is_some_and(|ws| {
-            !Path::new(ws).exists()
-                || (is_ephemeral_temp_workspace_path(ws) && age_secs >= ORPHAN_TMP_AGE_SECS)
-        });
-        let orphan_empty = !has_ledger && age_secs >= ORPHAN_TMP_AGE_SECS;
-        let expired = age_secs >= STALE_STATE_TTL_SECS;
-
-        if dead_workspace || orphan_empty || expired {
+        if should_prune {
             if remove_dir_all_confined_healing(&path).is_ok() {
                 pruned += 1;
             }
@@ -452,6 +463,33 @@ pub fn prune_hygiene_state_root(
         }
     }
 
+    // Also reap any stale external `.trash` entries left behind by crashed processes,
+    // using the embedded staging timestamp (never the preserved source mtime!).
+    let trash_root = base.join(EXTERNAL_TRASH_DIR_NAME);
+    if let Ok(trd) = fs::read_dir(&trash_root) {
+        for entry in trd.flatten().take(64) {
+            let p = entry.path();
+            let name = entry.file_name();
+            if is_external_trash_entry_stale(&name.to_string_lossy(), &p, now) {
+                let removed = if entry.file_type().map(|t| t.is_dir()).unwrap_or(true) {
+                    remove_dir_all_confined_healing(&p).is_ok()
+                } else {
+                    fs::remove_file(&p).is_ok()
+                };
+                if removed {
+                    pruned += 1;
+                }
+            }
+        }
+        let _ = fs::remove_dir(&trash_root);
+    }
+
+    // If a pre-existing backlog exceeded the per-pass budget and we actively made progress,
+    // clear the throttle timestamp so the next sweep keeps draining without a 5-minute stall.
+    if !force && state_root.is_none() && scanned >= scan_limit && pruned > 0 {
+        LAST_STATE_GC_MS.store(0, Ordering::Relaxed);
+    }
+
     pruned
 }
 
@@ -466,10 +504,7 @@ pub fn drain_external_trash(
         return (0, 0, Vec::new());
     };
     let ws_prefix = format!("{}-", workspace_hash_key(canon_workspace_root));
-    let now_secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now_ms_val = now_ms();
 
     let mut reclaimed_bytes = 0u64;
     let mut reclaimed_files = 0usize;
@@ -481,7 +516,7 @@ pub fn drain_external_trash(
         let name_str = name.to_string_lossy();
         let path = entry.path();
         let is_ours = name_str.starts_with(&ws_prefix);
-        let is_stale_orphan = entry_age_secs(&path, now_secs) >= ORPHAN_TRASH_AGE_SECS;
+        let is_stale_orphan = is_external_trash_entry_stale(&name_str, &path, now_ms_val);
         if !is_ours && !is_stale_orphan {
             continue;
         }
@@ -567,23 +602,34 @@ pub fn remove_confined_target_with_state(
         .ok_or_else(|| format!("Active compiler lock acquired on '{rel_path}'; skipping sweep"))?;
 
     // Primary path: O(1) atomic rename OUT of the repository into external `<state_root>/.trash/`.
-    // Zero untracked files ever appear in Git, even if interrupted mid-unlink!
-    let trash_root = resolved_state_root(state_root).join(EXTERNAL_TRASH_DIR_NAME);
-    if fs::create_dir_all(&trash_root).is_ok() {
-        let seq = TRASH_SEQ.fetch_add(1, Ordering::Relaxed);
-        let staged_name = format!(
-            "{}-{}-{}-{seq}",
-            workspace_hash_key(canon_workspace_root),
-            std::process::id(),
-            now_ms()
-        );
-        let staged_path = trash_root.join(staged_name);
-        if fs::rename(&canon_target, &staged_path).is_ok() {
-            drop(build_locks);
-            let res = remove_dir_all_confined_healing(&staged_path)
-                .map_err(|e| format!("remove staged trash '{}': {e}", staged_path.display()));
-            let _ = fs::remove_dir(&trash_root);
-            return res;
+    // Guard: resolve deepest existing ancestor via `canonicalize_best_effort` BEFORE `create_dir_all`
+    // so even a non-existent `--state-dir` on symlinked `/var -> /private/var` never creates `.trash`
+    // inside `canon_workspace_root`!
+    let base_state = resolved_state_root(state_root);
+    let canon_base = canonicalize_best_effort(&base_state);
+    let state_outside_workspace = !canon_base.starts_with(canon_workspace_root);
+    let trash_root = base_state.join(EXTERNAL_TRASH_DIR_NAME);
+    if state_outside_workspace && fs::create_dir_all(&trash_root).is_ok() {
+        let trash_outside = trash_root
+            .canonicalize()
+            .map(|c| !c.starts_with(canon_workspace_root))
+            .unwrap_or(false);
+        if trash_outside {
+            let seq = TRASH_SEQ.fetch_add(1, Ordering::Relaxed);
+            let staged_name = format!(
+                "{}-{}-{}-{seq}",
+                workspace_hash_key(canon_workspace_root),
+                std::process::id(),
+                now_ms()
+            );
+            let staged_path = trash_root.join(staged_name);
+            if fs::rename(&canon_target, &staged_path).is_ok() {
+                drop(build_locks);
+                let res = remove_dir_all_confined_healing(&staged_path)
+                    .map_err(|e| format!("remove staged trash '{}': {e}", staged_path.display()));
+                let _ = fs::remove_dir(&trash_root);
+                return res;
+            }
         }
         let _ = fs::remove_dir(&trash_root);
     }

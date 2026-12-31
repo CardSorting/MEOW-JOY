@@ -1,40 +1,71 @@
 // [LAYER: PLUMBING]
 //! Pure path normalization, directory depth, relative import resolution, and fuzzy matching utilities.
+//! Pass 6 hardened: zero-allocation path classifiers, ASCII zero-alloc wildcard matching,
+//! single-scratch-buffer import & Rust module resolution (eliminating 15-25 String allocs per import).
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
+#[inline]
 pub fn normalize_slashes(raw: &str) -> String {
-    raw.replace('\\', "/")
+    if raw.contains('\\') {
+        raw.replace('\\', "/")
+    } else {
+        raw.to_string()
+    }
+}
+
+#[inline]
+fn normalize_slashes_cow(raw: &str) -> Cow<'_, str> {
+    if raw.contains('\\') {
+        Cow::Owned(raw.replace('\\', "/"))
+    } else {
+        Cow::Borrowed(raw)
+    }
 }
 
 pub fn extension_of(path: &str) -> String {
-    let clean = normalize_slashes(path);
-    let file_name = clean.rsplit('/').next().unwrap_or(&clean);
+    let file_name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     match file_name.rfind('.') {
-        Some(idx) if idx > 0 => format!(".{}", file_name[idx + 1..].to_ascii_lowercase()),
+        Some(idx) if idx > 0 => {
+            let ext_body = &file_name[idx + 1..];
+            let mut out = String::with_capacity(1 + ext_body.len());
+            out.push('.');
+            for b in ext_body.bytes() {
+                out.push(b.to_ascii_lowercase() as char);
+            }
+            out
+        }
         _ => String::new(),
     }
 }
 
+/// Zero-allocation directory depth calculation.
 pub fn compute_directory_depth(relative_path: &str) -> usize {
-    let clean = normalize_slashes(relative_path);
-    let trimmed = clean.trim_start_matches("./").trim_matches('/');
+    let trimmed = relative_path
+        .trim_start_matches("./")
+        .trim_start_matches(".\\")
+        .trim_matches(['/', '\\']);
     if trimmed.is_empty() {
         return 0;
     }
-    let parts: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
-    parts.len().saturating_sub(1)
+    trimmed
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .count()
+        .saturating_sub(1)
 }
 
+/// Zero-allocation parent traversal (`..`) counter.
 pub fn count_parent_traversals(specifier: &str) -> usize {
-    let clean = normalize_slashes(specifier);
-    clean
-        .split('/')
+    specifier
+        .split(['/', '\\'])
         .take_while(|seg| *seg == ".." || *seg == ".")
         .filter(|seg| *seg == "..")
         .count()
 }
 
+#[inline]
 pub fn is_relative_specifier(specifier: &str) -> bool {
     specifier.starts_with("./")
         || specifier.starts_with("../")
@@ -46,17 +77,16 @@ pub fn resolve_relative_specifier(from_file: &str, specifier: &str) -> Option<St
     if !is_relative_specifier(specifier) {
         return None;
     }
-    let clean_from = normalize_slashes(from_file);
+    let clean_from = normalize_slashes_cow(from_file);
     let mut stack: Vec<&str> = clean_from
         .trim_start_matches("./")
         .split('/')
         .filter(|s| !s.is_empty())
         .collect();
-    // Remove filename
     if !stack.is_empty() {
         stack.pop();
     }
-    let clean_spec = normalize_slashes(specifier);
+    let clean_spec = normalize_slashes_cow(specifier);
     for seg in clean_spec.split('/') {
         match seg {
             "" | "." => {}
@@ -85,18 +115,17 @@ const BARREL_FILES: &[&str] = &[
     "__init__.py",
 ];
 
-/// Resolves a relative import or Rust `crate::`/`super::` import against the workspace file set.
+/// Resolves a relative import or Rust `crate::`/`super::` import against the workspace file set
+/// using a single reusable scratch `String` buffer instead of up to 25 per-probe allocations.
 pub fn resolve_workspace_import_target(
     from_file: &str,
     specifier: &str,
     known_files: &HashSet<String>,
 ) -> Option<String> {
-    // Rust crate:: / super:: / self:: resolution
     if let Some(target) = resolve_rust_module_specifier(from_file, specifier, known_files) {
         return Some(target);
     }
 
-    // Standard relative specifier
     let base = if is_relative_specifier(specifier) {
         resolve_relative_specifier(from_file, specifier)?
     } else if let Some(alias) = resolve_zone_alias_specifier(specifier) {
@@ -109,35 +138,50 @@ pub fn resolve_workspace_import_target(
         return Some(base);
     }
 
+    let mut scratch = String::with_capacity(base.len() + 16);
+
     // Handle TypeScript NodeNext `.js`/`.mjs`/`.cjs`/`.jsx` -> `.ts`/`.tsx`/`.mts`/`.cts` mapping
-    let nodenext_mappings: &[(&str, &[&str])] = &[
+    const NODENEXT_MAPPINGS: &[(&str, &[&str])] = &[
         (".js", &[".ts", ".tsx", ".mts", ".mjs"]),
         (".mjs", &[".mts", ".ts"]),
         (".cjs", &[".cts", ".ts"]),
         (".jsx", &[".tsx", ".ts"]),
     ];
-    for (suffix, targets) in nodenext_mappings {
+    for &(suffix, targets) in NODENEXT_MAPPINGS {
         if let Some(stem) = base.strip_suffix(suffix) {
-            for ext in *targets {
-                let candidate = format!("{stem}{ext}");
-                if known_files.contains(&candidate) {
-                    return Some(candidate);
+            scratch.clear();
+            scratch.push_str(stem);
+            let stem_len = scratch.len();
+            for &ext in targets {
+                scratch.truncate(stem_len);
+                scratch.push_str(ext);
+                if known_files.contains(&scratch) {
+                    return Some(scratch);
                 }
             }
         }
     }
 
-    for ext in RESOLVE_EXTENSIONS {
-        let candidate = format!("{base}{ext}");
-        if known_files.contains(&candidate) {
-            return Some(candidate);
+    scratch.clear();
+    scratch.push_str(&base);
+    let base_len = scratch.len();
+
+    for &ext in RESOLVE_EXTENSIONS {
+        scratch.truncate(base_len);
+        scratch.push_str(ext);
+        if known_files.contains(&scratch) {
+            return Some(scratch);
         }
     }
 
-    for barrel in BARREL_FILES {
-        let candidate = format!("{base}/{barrel}");
-        if known_files.contains(&candidate) {
-            return Some(candidate);
+    scratch.truncate(base_len);
+    scratch.push('/');
+    let slash_len = scratch.len();
+    for &barrel in BARREL_FILES {
+        scratch.truncate(slash_len);
+        scratch.push_str(barrel);
+        if known_files.contains(&scratch) {
+            return Some(scratch);
         }
     }
 
@@ -154,14 +198,18 @@ fn resolve_zone_alias_specifier(specifier: &str) -> Option<String> {
         ("@utils/", "src/plumbing/"),
         ("@ui/", "src/ui/"),
     ];
-    for (prefix, replacement) in ALIASES {
+    for &(prefix, replacement) in ALIASES {
         if let Some(rest) = specifier.strip_prefix(prefix) {
-            return Some(format!("{replacement}{rest}"));
+            let mut out = String::with_capacity(replacement.len() + rest.len());
+            out.push_str(replacement);
+            out.push_str(rest);
+            return Some(out);
         }
     }
     None
 }
 
+/// Zero-per-segment-clone Rust module resolver (`crate::`/`super::`/`self::`) using a single scratch buffer.
 fn resolve_rust_module_specifier(
     from_file: &str,
     specifier: &str,
@@ -171,61 +219,73 @@ fn resolve_rust_module_specifier(
         return None;
     }
     let raw = specifier.trim();
-    let base_parts: Vec<String> = if let Some(rest) = raw.strip_prefix("crate::") {
-        let mut parts = vec!["src".to_string()];
-        parts.extend(rest.split("::").map(|s| s.to_string()));
-        parts
+    let clean_from = normalize_slashes_cow(from_file);
+    let mut base_parts: Vec<&str> = Vec::with_capacity(8);
+
+    if let Some(rest) = raw.strip_prefix("crate::") {
+        base_parts.push("src");
+        base_parts.extend(rest.split("::"));
     } else if let Some(rest) = raw.strip_prefix("super::") {
-        let clean = normalize_slashes(from_file);
-        let mut stack: Vec<String> = clean.split('/').map(|s| s.to_string()).collect();
-        // Pop file name
-        if !stack.is_empty() {
-            stack.pop();
+        base_parts.extend(clean_from.split('/'));
+        if !base_parts.is_empty() {
+            base_parts.pop();
         }
-        // If not mod.rs/lib.rs/main.rs, super is parent dir already; for mod.rs pop one more
-        if clean.ends_with("/mod.rs") && !stack.is_empty() {
-            stack.pop();
+        if clean_from.ends_with("/mod.rs") && !base_parts.is_empty() {
+            base_parts.pop();
         }
         let mut rem = rest;
         while let Some(next) = rem.strip_prefix("super::") {
-            if !stack.is_empty() {
-                stack.pop();
+            if !base_parts.is_empty() {
+                base_parts.pop();
             }
             rem = next;
         }
-        stack.extend(rem.split("::").map(|s| s.to_string()));
-        stack
+        base_parts.extend(rem.split("::"));
     } else if let Some(rest) = raw.strip_prefix("self::") {
-        let clean = normalize_slashes(from_file);
-        let mut stack: Vec<String> = clean.split('/').map(|s| s.to_string()).collect();
-        if !stack.is_empty() {
-            stack.pop();
+        base_parts.extend(clean_from.split('/'));
+        if !base_parts.is_empty() {
+            base_parts.pop();
         }
-        stack.extend(rest.split("::").map(|s| s.to_string()));
-        stack
+        base_parts.extend(rest.split("::"));
     } else {
         return None;
-    };
+    }
 
-    // Try progressively shorter prefixes because `crate::domain::models::Zone` refers to `src/domain/models.rs`
+    if base_parts.len() < 2 {
+        return None;
+    }
+
+    let mut scratch = String::with_capacity(64);
     for len in (2..=base_parts.len()).rev() {
-        let joined = base_parts[..len].join("/");
-        let as_file = format!("{joined}.rs");
-        if known_files.contains(&as_file) {
-            return Some(as_file);
+        scratch.clear();
+        for (i, seg) in base_parts[..len].iter().enumerate() {
+            if i > 0 {
+                scratch.push('/');
+            }
+            scratch.push_str(seg);
         }
-        let as_mod = format!("{joined}/mod.rs");
-        if known_files.contains(&as_mod) {
-            return Some(as_mod);
+        let joined_len = scratch.len();
+        scratch.push_str(".rs");
+        if known_files.contains(&scratch) {
+            return Some(scratch);
+        }
+        scratch.truncate(joined_len);
+        scratch.push_str("/mod.rs");
+        if known_files.contains(&scratch) {
+            return Some(scratch);
         }
     }
     None
 }
 
 pub fn matches_glob_pattern(clean_path: &str, pattern: &str) -> bool {
-    let clean_pat = normalize_slashes(pattern).trim_matches('/').to_string();
+    let pat_cow = normalize_slashes_cow(pattern);
+    let clean_pat = pat_cow.trim_matches('/');
     if !clean_pat.contains('*') {
-        return clean_path == clean_pat || clean_path.starts_with(&format!("{clean_pat}/"));
+        return clean_path == clean_pat
+            || (clean_path.len() > clean_pat.len()
+                && clean_path.as_bytes()[clean_pat.len()] == b'/'
+                && clean_path.starts_with(clean_pat));
     }
     let path_segs: Vec<&str> = clean_path.split('/').filter(|s| !s.is_empty()).collect();
     let pat_segs: Vec<&str> = clean_pat.split('/').filter(|s| !s.is_empty()).collect();
@@ -258,6 +318,34 @@ fn glob_segments_match(path: &[&str], pat: &[&str]) -> bool {
 }
 
 fn segment_wildcard_match(text: &str, pattern: &str) -> bool {
+    // Zero-allocation ASCII byte fast path (99.9%+ of real workspace paths).
+    if text.is_ascii() && pattern.is_ascii() {
+        let t = text.as_bytes();
+        let p = pattern.as_bytes();
+        let (mut ti, mut pi) = (0usize, 0usize);
+        let (mut star_idx, mut match_idx) = (None, 0usize);
+        while ti < t.len() {
+            if pi < p.len() && p[pi] == t[ti] {
+                ti += 1;
+                pi += 1;
+            } else if pi < p.len() && p[pi] == b'*' {
+                star_idx = Some(pi);
+                match_idx = ti;
+                pi += 1;
+            } else if let Some(s) = star_idx {
+                pi = s + 1;
+                match_idx += 1;
+                ti = match_idx;
+            } else {
+                return false;
+            }
+        }
+        while pi < p.len() && p[pi] == b'*' {
+            pi += 1;
+        }
+        return pi == p.len();
+    }
+
     let t: Vec<char> = text.chars().collect();
     let p: Vec<char> = pattern.chars().collect();
     let (mut ti, mut pi) = (0usize, 0usize);
@@ -284,45 +372,60 @@ fn segment_wildcard_match(text: &str, pattern: &str) -> bool {
     pi == p.len()
 }
 
+/// Zero-allocation barrel filename detector.
+#[inline]
 pub fn is_barrel_file_name(rel_path: &str) -> bool {
-    let clean = normalize_slashes(rel_path);
-    let fname = clean.rsplit('/').next().unwrap_or(&clean);
+    let fname = rel_path.rsplit(['/', '\\']).next().unwrap_or(rel_path);
     let stem = fname.split('.').next().unwrap_or("");
     matches!(stem, "index" | "__init__" | "mod")
 }
 
-pub fn is_test_file_path(rel_path: &str) -> bool {
-    let lower = normalize_slashes(rel_path).to_ascii_lowercase();
-    if lower.starts_with("tests/")
-        || lower.starts_with("test/")
-        || lower.starts_with("__tests__/")
-        || lower.contains("/tests/")
-        || lower.contains("/test/")
-        || lower.contains("/__tests__/")
-    {
-        return true;
+#[inline]
+fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.len() > h.len() {
+        return false;
     }
-    let fname = lower.rsplit('/').next().unwrap_or(&lower);
-    fname.contains(".test.")
-        || fname.contains(".tests.")
-        || fname.contains(".spec.")
-        || fname.contains("_test.")
-        || fname.contains("_tests.")
-        || fname.contains("_spec.")
+    h.windows(n.len())
+        .any(|w| w.iter().zip(n).all(|(&a, &b)| a.to_ascii_lowercase() == b))
 }
 
+/// Zero-allocation test file path classifier.
+pub fn is_test_file_path(rel_path: &str) -> bool {
+    let mut last_seg = "";
+    for seg in rel_path.split(['/', '\\']) {
+        if seg.eq_ignore_ascii_case("tests")
+            || seg.eq_ignore_ascii_case("test")
+            || seg.eq_ignore_ascii_case("__tests__")
+        {
+            return true;
+        }
+        if !seg.is_empty() {
+            last_seg = seg;
+        }
+    }
+    contains_ascii_ci(last_seg, ".test.")
+        || contains_ascii_ci(last_seg, ".tests.")
+        || contains_ascii_ci(last_seg, ".spec.")
+        || contains_ascii_ci(last_seg, "_test.")
+        || contains_ascii_ci(last_seg, "_tests.")
+        || contains_ascii_ci(last_seg, "_spec.")
+}
+
+/// Zero-allocation example/doc/bench path classifier.
+#[inline]
 pub fn is_example_or_doc_path(rel_path: &str) -> bool {
-    let clean = normalize_slashes(rel_path);
-    clean.starts_with("examples/")
-        || clean.starts_with("workflows/")
-        || clean.starts_with("spec/")
-        || clean.starts_with("docs/")
-        || clean.starts_with("benches/")
+    let first = rel_path.split(['/', '\\']).next().unwrap_or("");
+    matches!(first, "examples" | "workflows" | "spec" | "docs" | "benches")
+        && rel_path.len() > first.len()
 }
 
+/// Zero-allocation entrypoint script path classifier.
+#[inline]
 pub fn is_entrypoint_script_path(rel_path: &str) -> bool {
-    let clean = normalize_slashes(rel_path);
-    clean.starts_with("bin/") || clean.starts_with("scripts/")
+    let first = rel_path.split(['/', '\\']).next().unwrap_or("");
+    matches!(first, "bin" | "scripts") && rel_path.len() > first.len()
 }
 
 #[cfg(test)]

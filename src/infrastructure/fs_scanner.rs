@@ -91,8 +91,11 @@ impl IWorkspaceScanner for FsWorkspaceScanner {
         if !cfg_path.exists() {
             return Ok(StabilityConfig::default());
         }
-        let raw = fs::read_to_string(&cfg_path)
-            .map_err(|e| format!("Failed to read stability.config.json in {root_dir}: {e}"))?;
+        let raw = crate::infrastructure::workspace_fs::read_text_file_bounded(
+            &cfg_path,
+            1024 * 1024,
+        )
+        .map_err(|e| format!("Failed to read stability.config.json in {root_dir}: {e}"))?;
         serde_json::from_str::<StabilityConfig>(&raw)
             .map_err(|e| format!("Invalid stability.config.json in {root_dir}: {e}"))
     }
@@ -177,7 +180,11 @@ impl IWorkspaceScanner for FsWorkspaceScanner {
                         }
                     }
                     FILE_L1_MISSES.fetch_add(1, Ordering::Relaxed);
-                    let bytes = fs::read(&abs_path).ok()?;
+                    let bytes = crate::infrastructure::workspace_fs::read_bytes_bounded(
+                        &abs_path,
+                        MAX_FILE_BYTES as usize,
+                    )
+                    .ok()?;
                     // Fast binary check: reject files containing NUL bytes in first 1024 bytes
                     let probe_len = bytes.len().min(1024);
                     if bytes[..probe_len].contains(&0) {
@@ -248,7 +255,8 @@ impl IWorkspaceScanner for FsWorkspaceScanner {
             Path::new(root_dir),
             relative_path,
         )?;
-        fs::read_to_string(&abs).map_err(|e| format!("Failed to read {relative_path}: {e}"))
+        crate::infrastructure::workspace_fs::read_text_file_bounded(&abs, MAX_FILE_BYTES as usize)
+            .map_err(|e| format!("Failed to read {relative_path}: {e}"))
     }
 
     fn write_file(&self, root_dir: &str, relative_path: &str, content: &str) -> Result<(), String> {
@@ -322,7 +330,9 @@ fn discover_manifest_entry_points(root: &Path) -> Vec<String> {
 
     // Node.js package.json
     let pkg_path = root.join("package.json");
-    if let Ok(raw) = fs::read_to_string(&pkg_path) {
+    if let Ok(raw) =
+        crate::infrastructure::workspace_fs::read_text_file_bounded(&pkg_path, 1024 * 1024)
+    {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
             for key in ["main", "module"] {
                 if let Some(s) = val.get(key).and_then(|v| v.as_str()) {

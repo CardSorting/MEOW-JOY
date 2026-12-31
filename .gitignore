@@ -4,6 +4,7 @@
 .joy-state/
 .meow-sweep-trash-*
 .heav3ns-sweep-trash-*
+.meow-joy-archive/**/.archive.lock
 Cargo.lock
 *.swp
 .DS_Store

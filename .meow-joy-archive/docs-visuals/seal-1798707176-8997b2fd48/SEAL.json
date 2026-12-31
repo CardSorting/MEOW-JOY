@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "sealId": "seal-1798707176-8997b2fd48",
+  "createdAtEpochSecs": 1798707176,
+  "sourceRoot": "/Users/bozoegg/Desktop/MEOW-JOY",
+  "reason": "release-v2.0.0-pass1-to-8-docs-refresh",
+  "sealed": true,
+  "merkleRoot": "8997b2fd48cf6ee2a119ee8a44814ad9c255e072f3a462f5f5c067b4d4b5402d",
+  "entryCount": 4,
+  "totalBytes": 30465,
+  "entries": [
+    {
+      "originalPath": "docs/BENCHMARKS_v1.0.0.md",
+      "archivedRelPath": "files/docs/BENCHMARKS_v1.0.0.md",
+      "kind": "doc",
+      "reason": "superseded-version",
+      "version": "v1.0.0",
+      "supersededBy": "docs/BENCHMARKS_v2.0.0.md",
+      "bytes": 5923,
+      "blake3": "adce8c2c24149b60b9f4e3af461caf483f03a4fec899e0f6a35c08570380d255"
+    },
+    {
+      "originalPath": "docs/CHANGELOG_ZENITH_v1.0.0.md",
+      "archivedRelPath": "files/docs/CHANGELOG_ZENITH_v1.0.0.md",
+      "kind": "doc",
+      "reason": "superseded-version",
+      "version": "v1.0.0",
+      "supersededBy": "docs/CHANGELOG_ZENITH_v2.0.0.md",
+      "bytes": 7966,
+      "blake3": "c8c23320b4b3bd0dca2ae5d4ef2b41df98c4284507b6571e1d6736ba401188ae"
+    },
+    {
+      "originalPath": "docs/visuals/01_zenith_architecture_arena_v1.0.0.svg",
+      "archivedRelPath": "files/docs/visuals/01_zenith_architecture_arena_v1.0.0.svg",
+      "kind": "visual",
+      "reason": "superseded-version",
+      "version": "v1.0.0",
+      "supersededBy": "docs/visuals/01_zenith_architecture_arena_v2.0.0.svg",
+      "bytes": 8127,
+      "blake3": "69b7232998eb11ed370cac27ddf16bce85f319d1c5a99bc3dc05b476e975a8a5"
+    },
+    {
+      "originalPath": "docs/visuals/02_release_benchmarks_scoreboard_v1.0.0.svg",
+      "archivedRelPath": "files/docs/visuals/02_release_benchmarks_scoreboard_v1.0.0.svg",
+      "kind": "visual",
+      "reason": "superseded-version",
+      "version": "v1.0.0",
+      "supersededBy": "docs/visuals/02_release_benchmarks_scoreboard_v2.0.0.svg",
+      "bytes": 8449,
+      "blake3": "5b0a3343f20c770d71d9da78d274406059ccf35c006ebeb6bee25552894f91c5"
+    }
+  ]
+}

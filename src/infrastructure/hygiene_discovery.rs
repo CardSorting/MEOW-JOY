@@ -31,8 +31,19 @@ struct DiscoveredRaw {
     file_count: usize,
     age_secs: u64,
     size_estimated: bool,
+    mtime_incomplete: bool,
     is_trash_recovery: bool,
     is_protected_dev: bool,
+}
+
+#[inline]
+fn normalize_rel_slashes(rel: &Path) -> String {
+    let s = rel.to_string_lossy();
+    if s.contains('\\') {
+        s.replace('\\', "/")
+    } else {
+        s.into_owned()
+    }
 }
 
 fn classify_dir_kind(dir_name: &str) -> HygieneArtifactKind {
@@ -74,19 +85,44 @@ fn parent_has_project_marker(parent_dir: &Path, dir_name: &str, candidate_dir: &
             || candidate_dir.join(".rustc_info.json").is_file())
 }
 
-fn measure_dir_accurate(path: &Path, cap: usize, budget: &mut usize) -> (u64, usize, u64, bool) {
+fn sample_top_level_mtime(path: &Path, mut newest: u64) -> u64 {
+    if let Ok(rd) = fs::read_dir(path) {
+        for entry in rd.flatten().take(64) {
+            if let Ok(meta) = entry.metadata() {
+                if let Some(secs) = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                {
+                    if secs > newest {
+                        newest = secs;
+                    }
+                }
+            }
+        }
+    }
+    newest
+}
+
+fn measure_dir_accurate(
+    path: &Path,
+    cap: usize,
+    budget: &mut usize,
+) -> (u64, usize, u64, bool, bool) {
     let slice = (*budget).min(cap);
     let mut sub_budget = slice;
-    let (walk_bytes, file_count, newest_mtime, hit_cap) =
+    let (walk_bytes, file_count, mut newest_mtime, hit_cap) =
         measure_path_bounded(path, &mut sub_budget);
     *budget = budget.saturating_sub(slice.saturating_sub(sub_budget));
     if hit_cap {
+        newest_mtime = sample_top_level_mtime(path, newest_mtime);
         if let Some(du_bytes) = probe_dir_size_du_sk(path) {
-            return (du_bytes.max(walk_bytes), file_count, newest_mtime, false);
+            return (du_bytes.max(walk_bytes), file_count, newest_mtime, false, true);
         }
-        return (walk_bytes, file_count, newest_mtime, true);
+        return (walk_bytes, file_count, newest_mtime, true, true);
     }
-    (walk_bytes, file_count, newest_mtime, false)
+    (walk_bytes, file_count, newest_mtime, false, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -101,7 +137,7 @@ fn build_dir_raw(
     is_trash_recovery: bool,
     is_protected_dev: bool,
 ) -> DiscoveredRaw {
-    let (size_bytes, file_count, newest_mtime, size_estimated) =
+    let (size_bytes, file_count, newest_mtime, size_estimated, mtime_incomplete) =
         measure_dir_accurate(&full_path, measure_cap, budget);
     DiscoveredRaw {
         full_path,
@@ -113,6 +149,7 @@ fn build_dir_raw(
         file_count,
         age_secs: now_secs.saturating_sub(newest_mtime),
         size_estimated,
+        mtime_incomplete,
         is_trash_recovery,
         is_protected_dev,
     }
@@ -207,7 +244,7 @@ pub(crate) fn discover_candidates(
                 let Ok(rel_buf) = path.strip_prefix(workspace_root) else {
                     continue;
                 };
-                let rel_str = rel_buf.to_string_lossy().replace('\\', "/");
+                let rel_str = normalize_rel_slashes(rel_buf);
                 let safe = is_safe_relative_sweep_path(&rel_str);
                 if safe && is_sweep_trash_dir_name(name_cow.as_ref()) {
                     raw_items.push(build_dir_raw(
@@ -264,7 +301,7 @@ pub(crate) fn discover_candidates(
                 let Ok(rel_buf) = path.strip_prefix(workspace_root) else {
                     continue;
                 };
-                let rel_str = rel_buf.to_string_lossy().replace('\\', "/");
+                let rel_str = normalize_rel_slashes(rel_buf);
                 if !is_safe_relative_sweep_path(&rel_str) {
                     continue;
                 }
@@ -288,6 +325,7 @@ pub(crate) fn discover_candidates(
                     file_count: 1,
                     age_secs: now_secs.saturating_sub(newest_mtime),
                     size_estimated: false,
+                    mtime_incomplete: false,
                     is_trash_recovery: false,
                     is_protected_dev: false,
                 });
@@ -398,7 +436,10 @@ fn evaluate_candidate(
     if raw.kind == HygieneArtifactKind::RustTarget {
         let urgent = disk_pressure.is_urgent();
         let oversized = raw.size_bytes >= policy.max_target_cache_bytes;
-        let stale_full = raw.age_secs >= policy.stale_full_target_age_secs;
+        // Fail closed on age-based full wipes if bounded walk truncated mtime sampling;
+        // oversized / urgent / force / surgical pruning still operate normally.
+        let stale_full =
+            !raw.mtime_incomplete && raw.age_secs >= policy.stale_full_target_age_secs;
         if force || urgent || oversized || stale_full {
             let why = if oversized {
                 format!(
@@ -557,7 +598,7 @@ pub(crate) fn has_runaway_cache_bloat(
             let Ok(rel_buf) = path.strip_prefix(workspace_root) else {
                 continue;
             };
-            let rel_str = rel_buf.to_string_lossy().replace('\\', "/");
+            let rel_str = normalize_rel_slashes(rel_buf);
             if is_sweep_trash_dir_name(name_cow.as_ref()) && is_safe_relative_sweep_path(&rel_str) {
                 return true;
             }
@@ -569,7 +610,7 @@ pub(crate) fn has_runaway_cache_bloat(
                 if is_build_dir_actively_locked(&path, name_cow.as_ref()) {
                     continue;
                 }
-                let (sz, _, newest_mtime, _) = measure_dir_accurate(&path, 1_500, &mut budget);
+                let (sz, _, newest_mtime, _, _) = measure_dir_accurate(&path, 1_500, &mut budget);
                 let age_secs = now_secs.saturating_sub(newest_mtime);
                 let oversized = sz >= policy.max_target_cache_bytes;
                 if oversized || age_secs >= policy.min_artifact_age_secs {

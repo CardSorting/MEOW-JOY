@@ -79,13 +79,7 @@ impl ShellCommandGuard {
 
             if line_end < cmd.len() {
                 let rest = &cmd[line_end..];
-                let pat = format!(
-                    r#"(?m)^[ \t]*{}[ \t]*(?:[0-9]*>>|[0-9]*>)[ \t]*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s'"><;&|\r\n]+))"#,
-                    regex::escape(&span.delimiter)
-                );
-                if let Ok(closing_re) = Regex::new(&pat) {
-                    collect_regex_targets(&closing_re, rest, &mut targets);
-                }
+                collect_closing_delimiter_targets(rest, &span.delimiter, &mut targets);
             }
         }
 
@@ -170,6 +164,45 @@ impl ShellCommandGuard {
             }
         }
         None
+    }
+}
+
+fn collect_closing_delimiter_targets(rest: &str, delimiter: &str, out: &mut Vec<String>) {
+    if delimiter.is_empty() {
+        return;
+    }
+    for line in rest.lines() {
+        let s = line.trim_start_matches([' ', '\t']);
+        let Some(after_delim) = s.strip_prefix(delimiter) else {
+            continue;
+        };
+        let after_ws = after_delim.trim_start_matches([' ', '\t']);
+        let after_digits = after_ws.trim_start_matches(|c: char| c.is_ascii_digit());
+        let Some(after_redir) = after_digits
+            .strip_prefix(">>")
+            .or_else(|| after_digits.strip_prefix('>'))
+        else {
+            continue;
+        };
+        let rhs = after_redir.trim_start_matches([' ', '\t']);
+        let parsed = if let Some(inner) = rhs.strip_prefix('"') {
+            inner.find('"').map(|end| &inner[..end])
+        } else if let Some(inner) = rhs.strip_prefix('\'') {
+            inner.find('\'').map(|end| &inner[..end])
+        } else {
+            let end = rhs
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '\'' | '"' | '>' | '<' | ';' | '&' | '|')
+                })
+                .unwrap_or(rhs.len());
+            Some(&rhs[..end])
+        };
+        if let Some(raw_target) = parsed {
+            let t = raw_target.trim();
+            if !t.is_empty() && !out.iter().any(|e| e == t) {
+                out.push(t.to_string());
+            }
+        }
     }
 }
 

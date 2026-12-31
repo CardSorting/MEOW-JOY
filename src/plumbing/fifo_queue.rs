@@ -156,8 +156,14 @@ impl<T> BoundedFifoQueue<T> {
         } else {
             let e = self.ring.pop_front()?;
             self.used_bytes = self.used_bytes.saturating_sub(e.bytes);
+            if self.ring.is_empty() && self.ring.capacity() > 1024 {
+                self.ring.shrink_to(256);
+            }
             e
         };
+        if self.control_ring.is_empty() && self.control_ring.capacity() > 256 {
+            self.control_ring.shrink_to(16);
+        }
         self.dequeued_total = self.dequeued_total.saturating_add(1);
         Some((entry.seq, entry.item))
     }

@@ -19,9 +19,10 @@ use crate::plumbing::jsonb::{
 use fs2::FileExt;
 use serde::{Serialize, de::DeserializeOwned};
 use std::fs::{self, File, OpenOptions};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::UNIX_EPOCH;
 
 static STATE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -32,12 +33,13 @@ static STATE_JSONB_BAK_RECOVERIES: AtomicU64 = AtomicU64::new(0);
 
 const MAX_STATE_RAM_ENTRIES: usize = 256;
 const MAX_STATE_RAM_BYTES: usize = 32 * 1024 * 1024;
+const MAX_STATE_FILE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone)]
 struct CachedStateBlob {
     len: u64,
     mtime_ns: u128,
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
 }
 
 fn state_stripes() -> &'static Vec<RwLock<()>> {
@@ -172,6 +174,51 @@ impl Drop for TempFileGuard {
     }
 }
 
+fn read_file_capped(path: &Path, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    let f = File::open(path)?;
+    let meta = f.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    if meta.len() > max_bytes as u64 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("state file exceeds {max_bytes}-byte safety cap"),
+        ));
+    }
+    let mut buf = Vec::with_capacity((meta.len() as usize).min(max_bytes));
+    f.take(max_bytes as u64 + 1).read_to_end(&mut buf)?;
+    if buf.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("state file exceeds {max_bytes}-byte safety cap"),
+        ));
+    }
+    Ok(buf)
+}
+
+/// Rotates `target` -> `bak` atomically via O(1) zero-copy hard-link + rename (consuming 0 extra
+/// disk blocks since the subsequent `fs::rename(&tmp, target)` replaces `target` with a fresh inode),
+/// falling back to atomic copy-to-temp + rename on filesystems without hard-link support.
+fn rotate_backup_atomic(target: &Path, bak: &Path) {
+    let Ok(meta) = fs::symlink_metadata(target) else {
+        return;
+    };
+    if !meta.is_file() {
+        return;
+    }
+    let seq = STATE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let bak_tmp = target.with_extension(format!("bak.tmp.{}.{}", std::process::id(), seq));
+    let mut guard = TempFileGuard::new(bak_tmp.clone());
+    let staged = fs::hard_link(target, &bak_tmp).is_ok() || fs::copy(target, &bak_tmp).is_ok();
+    if staged && fs::rename(&bak_tmp, bak).is_ok() {
+        guard.disarm();
+    }
+}
+
 /// Atomically writes bytes to `target`, optionally rotating the prior clean file to `<target>.bak`.
 /// Uses an RAII `TempFileGuard` so temp files are unconditionally cleaned up on any error or panic.
 pub fn write_bytes_atomic_with_backup(
@@ -185,9 +232,9 @@ pub fn write_bytes_atomic_with_backup(
                 .map_err(|e| format!("Failed to create dir {parent:?}: {e}"))?;
         }
     }
-    if keep_backup && target.exists() {
+    if keep_backup {
         let bak = backup_path_for(target);
-        let _ = fs::copy(target, &bak);
+        rotate_backup_atomic(target, &bak);
     }
     let seq = STATE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = target.with_extension(format!("tmp.{}.{}", std::process::id(), seq));
@@ -203,7 +250,7 @@ fn try_recover_backup<T: DeserializeOwned>(active: &Path, bytes: &[u8]) -> Optio
     if !is_jsonb_magic(bytes) {
         return None;
     }
-    let bak_bytes = fs::read(backup_path_for(active)).ok()?;
+    let bak_bytes = read_file_capped(&backup_path_for(active), MAX_STATE_FILE_BYTES).ok()?;
     let recovered = decode_jsonb_or_json::<T>(&bak_bytes).ok()?;
     STATE_JSONB_BAK_RECOVERIES.fetch_add(1, Ordering::Relaxed);
     Some(recovered)
@@ -211,35 +258,54 @@ fn try_recover_backup<T: DeserializeOwned>(active: &Path, bytes: &[u8]) -> Optio
 
 fn read_state_unlocked<T: DeserializeOwned>(target: &Path) -> Result<Option<T>, String> {
     let jb = jsonb_path_for(target);
-    let legacy_exists = target != jb && target.exists();
-    let jb_exists = jb.exists();
-    if !jb_exists && !legacy_exists {
+    let jb_stamp = stat_stamp(&jb);
+    let legacy_stamp = if target != jb {
+        stat_stamp(target)
+    } else {
+        None
+    };
+    if jb_stamp.is_none() && legacy_stamp.is_none() {
         return Ok(None);
     }
 
-    let use_legacy = legacy_exists
-        && (!jb_exists
-            || stat_stamp(target).map(|(_, m)| m).unwrap_or(0)
-                > stat_stamp(&jb).map(|(_, m)| m).unwrap_or(0));
+    let use_legacy = match (legacy_stamp, jb_stamp) {
+        (Some((_, lm)), Some((_, jm))) => lm > jm,
+        (Some(_), None) => true,
+        _ => false,
+    };
 
-    let active = if use_legacy { target } else { &jb };
+    let (active, stamp) = if use_legacy {
+        (target, legacy_stamp)
+    } else {
+        (jb.as_path(), jb_stamp)
+    };
     let key = active.to_string_lossy().into_owned();
-    let stamp = stat_stamp(active);
     if let Some((len, mtime_ns)) = stamp {
-        if let Some(hit) = state_ram_cache().get(&key).filter(|h| h.len == len && h.mtime_ns == mtime_ns) {
+        if let Some(hit) = state_ram_cache()
+            .get(&key)
+            .filter(|h| h.len == len && h.mtime_ns == mtime_ns)
+        {
             STATE_JSONB_RAM_HITS.fetch_add(1, Ordering::Relaxed);
             return decode_jsonb_or_json::<T>(&hit.bytes).map(Some);
         }
     }
 
     STATE_JSONB_READS.fetch_add(1, Ordering::Relaxed);
-    let bytes = fs::read(active)
+    let bytes = read_file_capped(active, MAX_STATE_FILE_BYTES)
         .map_err(|e| format!("Failed to read state file {active:?}: {e}"))?;
     match decode_jsonb_or_json::<T>(&bytes) {
         Ok(parsed) => {
             if let Some((len, mtime_ns)) = stamp {
                 let footprint = bytes.len();
-                state_ram_cache().insert(key, CachedStateBlob { len, mtime_ns, bytes }, footprint);
+                state_ram_cache().insert(
+                    key,
+                    CachedStateBlob {
+                        len,
+                        mtime_ns,
+                        bytes: Arc::from(bytes),
+                    },
+                    footprint,
+                );
             }
             Ok(Some(parsed))
         }
@@ -264,15 +330,11 @@ fn write_state_unlocked<T: Serialize>(
     write_bytes_atomic_with_backup(&jb, &encoded, keep_backup)?;
     STATE_JSONB_WRITES.fetch_add(1, Ordering::Relaxed);
     // Clean up superseded legacy .json so subsequent reads always hit the compressed .jsonb file
-    if target != jb && target.exists() {
-        let _ = fs::remove_file(target);
+    if target != jb && fs::remove_file(target).is_ok() {
         state_ram_cache().remove(&target.to_string_lossy());
     }
     if !keep_backup {
-        let bak = backup_path_for(&jb);
-        if bak.exists() {
-            let _ = fs::remove_file(&bak);
-        }
+        let _ = fs::remove_file(backup_path_for(&jb));
     }
     if let Some((len, mtime_ns)) = stat_stamp(&jb) {
         let footprint = encoded.len();
@@ -281,7 +343,7 @@ fn write_state_unlocked<T: Serialize>(
             CachedStateBlob {
                 len,
                 mtime_ns,
-                bytes: encoded,
+                bytes: Arc::from(encoded),
             },
             footprint,
         );

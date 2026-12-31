@@ -1,6 +1,7 @@
 // [LAYER: PLUMBING]
 //! Pure-Rust winner-take-all zlib compression (`flate2` `rust_backend`, zero unsafe)
-//! with bomb-protected checked decompression (`DecompressionBudget`).
+//! with bomb-protected checked decompression (`DecompressionBudget`) and direct-into-frame
+//! compression to avoid intermediate buffer allocations on hot GLXB v3 writes.
 //! Wire-compatible with `HEAV3NS-OVER` `GLXB` v2/v3 JSONB framing.
 
 use flate2::Compression;
@@ -15,6 +16,7 @@ pub const ENCODING_ZLIB_BALANCED: u8 = 2;
 pub const DEFAULT_MAX_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 pub const DEFAULT_MAX_EXPANSION_RATIO: usize = 128;
 const INITIAL_ALLOC_CAP: usize = 64 * 1024;
+const DECOMPRESS_RESERVE_CAP: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompressionProfile {
@@ -65,26 +67,44 @@ pub fn compress_winner_take_all(raw: &[u8]) -> Result<(u8, Vec<u8>), String> {
     compress_adaptive(raw, CompressionProfile::Fast)
 }
 
-/// Winner-take-all adaptive compression supporting both `Fast` and `Balanced` profiles.
-pub fn compress_adaptive(raw: &[u8], profile: CompressionProfile) -> Result<(u8, Vec<u8>), String> {
+/// Winner-take-all adaptive compression directly into a buffer prefixed with `header_len`
+/// reserved zero bytes, eliminating the intermediate compressed `Vec` allocation and memcpy.
+pub fn compress_winner_take_all_with_prefix(
+    raw: &[u8],
+    header_len: usize,
+    profile: CompressionProfile,
+) -> Result<(u8, Vec<u8>), String> {
     if raw.len() <= 16 {
-        return Ok((ENCODING_RAW, raw.to_vec()));
+        let mut out = Vec::with_capacity(header_len + raw.len());
+        out.resize(header_len, 0);
+        out.extend_from_slice(raw);
+        return Ok((ENCODING_RAW, out));
     }
     let (level, encoding) = match profile {
         CompressionProfile::Fast => (Compression::fast(), ENCODING_ZLIB),
         CompressionProfile::Balanced => (Compression::default(), ENCODING_ZLIB_BALANCED),
     };
-    let mut enc = ZlibEncoder::new(Vec::with_capacity(raw.len().min(INITIAL_ALLOC_CAP)), level);
+    let mut buf = Vec::with_capacity(header_len + raw.len().min(INITIAL_ALLOC_CAP));
+    buf.resize(header_len, 0);
+    let mut enc = ZlibEncoder::new(buf, level);
     enc.write_all(raw)
         .map_err(|e| format!("ZLIB_WRITE_FAILED: {e}"))?;
-    let compressed = enc
+    let mut finished = enc
         .finish()
         .map_err(|e| format!("ZLIB_FINALIZE_FAILED: {e}"))?;
-    if compressed.len() < raw.len() {
-        Ok((encoding, compressed))
+    let compressed_len = finished.len().saturating_sub(header_len);
+    if compressed_len < raw.len() {
+        Ok((encoding, finished))
     } else {
-        Ok((ENCODING_RAW, raw.to_vec()))
+        finished.truncate(header_len);
+        finished.extend_from_slice(raw);
+        Ok((ENCODING_RAW, finished))
     }
+}
+
+/// Winner-take-all adaptive compression supporting both `Fast` and `Balanced` profiles.
+pub fn compress_adaptive(raw: &[u8], profile: CompressionProfile) -> Result<(u8, Vec<u8>), String> {
+    compress_winner_take_all_with_prefix(raw, 0, profile)
 }
 
 /// Checked decompression with default bomb-protection budget, exact length check, and zero trailing bytes.
@@ -127,7 +147,7 @@ pub fn decompress_checked_with_budget(
         ENCODING_ZLIB | ENCODING_ZLIB_BALANCED => {
             budget.validate(payload.len(), expected_raw_len)?;
             let mut decoder = ZlibDecoder::new(payload);
-            let mut out = Vec::with_capacity(expected_raw_len.min(INITIAL_ALLOC_CAP));
+            let mut out = Vec::with_capacity(expected_raw_len.min(DECOMPRESS_RESERVE_CAP));
             let mut buf = [0u8; 8192];
             loop {
                 let n = decoder

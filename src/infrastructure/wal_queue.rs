@@ -14,8 +14,8 @@
 
 use crate::infrastructure::state_io::write_bytes_atomic_with_backup;
 use crate::plumbing::fifo_queue::{BoundedFifoQueue, FifoOverflowPolicy};
-use std::collections::HashMap;
-use std::path::PathBuf;
+use rustc_hash::FxHashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::thread::JoinHandle;
@@ -119,13 +119,15 @@ impl AsyncPersistenceQueue {
 
     fn process_batch(
         batch: Vec<(u64, PersistCmd)>,
+        pending: &mut Vec<(PathBuf, Vec<u8>, bool)>,
+        barriers: &mut Vec<mpsc::SyncSender<()>>,
         coalesced_total: &AtomicU64,
         group_commits: &AtomicU64,
         failed_writes: &AtomicU64,
         ewma_commit_us: &AtomicU64,
     ) -> bool {
-        let mut pending: Vec<(PathBuf, Vec<u8>, bool)> = Vec::new();
-        let mut barriers: Vec<mpsc::SyncSender<()>> = Vec::new();
+        pending.clear();
+        barriers.clear();
         let mut shutdown = false;
 
         for (_, cmd) in batch {
@@ -135,7 +137,7 @@ impl AsyncPersistenceQueue {
                 }
                 PersistCmd::Barrier { reply } => {
                     if !pending.is_empty() {
-                        Self::flush_coalesced(&mut pending, coalesced_total, group_commits, failed_writes, ewma_commit_us);
+                        Self::flush_coalesced(pending, coalesced_total, group_commits, failed_writes, ewma_commit_us);
                     }
                     barriers.push(reply);
                 }
@@ -146,9 +148,9 @@ impl AsyncPersistenceQueue {
             }
         }
         if !pending.is_empty() {
-            Self::flush_coalesced(&mut pending, coalesced_total, group_commits, failed_writes, ewma_commit_us);
+            Self::flush_coalesced(pending, coalesced_total, group_commits, failed_writes, ewma_commit_us);
         }
-        for b in barriers {
+        for b in barriers.drain(..) {
             let _ = b.send(());
         }
         shutdown
@@ -161,8 +163,18 @@ impl AsyncPersistenceQueue {
         failed_writes: &AtomicU64,
         ewma_commit_us: &AtomicU64,
     ) {
+        let mut pending: Vec<(PathBuf, Vec<u8>, bool)> = Vec::with_capacity(16);
+        let mut barriers: Vec<mpsc::SyncSender<()>> = Vec::with_capacity(4);
         while let Some(batch) = Self::drain_next_batch(shared) {
-            if Self::process_batch(batch, coalesced_total, group_commits, failed_writes, ewma_commit_us) {
+            if Self::process_batch(
+                batch,
+                &mut pending,
+                &mut barriers,
+                coalesced_total,
+                group_commits,
+                failed_writes,
+                ewma_commit_us,
+            ) {
                 break;
             }
         }
@@ -177,22 +189,36 @@ impl AsyncPersistenceQueue {
     ) {
         let started = Instant::now();
         let raw_len = pending.len();
-        // Last-write-wins coalescing per path while preserving final write order
-        let mut latest_idx: HashMap<PathBuf, usize> = HashMap::with_capacity(raw_len);
-        for (i, (p, _, _)) in pending.iter().enumerate() {
-            latest_idx.insert(p.clone(), i);
-        }
-        let coalesced = raw_len.saturating_sub(latest_idx.len()) as u64;
-        if coalesced > 0 {
-            coalesced_total.fetch_add(coalesced, Ordering::Relaxed);
-        }
-
-        for (i, (target, bytes, keep_backup)) in pending.drain(..).enumerate() {
-            if latest_idx.get(&target).copied() != Some(i) {
-                continue;
-            }
+        if raw_len == 1 {
+            // Uncontended single-write fast path: zero FxHashMap or PathBuf allocations!
+            let (target, bytes, keep_backup) = pending.pop().unwrap();
             if write_bytes_atomic_with_backup(&target, &bytes, keep_backup).is_err() {
                 failed_writes.fetch_add(1, Ordering::Relaxed);
+            }
+        } else {
+            // Last-write-wins coalescing per path using borrowed `&Path` keys (zero PathBuf clones!).
+            let mut latest_idx: FxHashMap<&Path, usize> =
+                FxHashMap::with_capacity_and_hasher(raw_len, Default::default());
+            for (i, (p, _, _)) in pending.iter().enumerate() {
+                latest_idx.insert(p.as_path(), i);
+            }
+            let coalesced = raw_len.saturating_sub(latest_idx.len()) as u64;
+            if coalesced > 0 {
+                coalesced_total.fetch_add(coalesced, Ordering::Relaxed);
+            }
+            let mut keep = vec![false; raw_len];
+            for &idx in latest_idx.values() {
+                keep[idx] = true;
+            }
+            drop(latest_idx);
+
+            for (i, (target, bytes, keep_backup)) in pending.drain(..).enumerate() {
+                if !keep[i] {
+                    continue;
+                }
+                if write_bytes_atomic_with_backup(&target, &bytes, keep_backup).is_err() {
+                    failed_writes.fetch_add(1, Ordering::Relaxed);
+                }
             }
         }
 

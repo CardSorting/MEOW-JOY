@@ -2,8 +2,18 @@
 //! Zero-dependency UTF-8 slicing, secret preview masking, positional LCS unified diff rendering,
 //! token-budget truncation, and RFC 4648 Base64 encoding.
 
+use rustc_hash::FxHasher;
+use std::hash::Hasher;
+
 pub type TokenCount = usize;
 pub type UnifiedDiffText = String;
+
+#[inline]
+fn hash_line_fx(line: &str) -> u64 {
+    let mut h = FxHasher::default();
+    h.write(line.as_bytes());
+    h.finish()
+}
 
 /// Estimates token count using a fast deterministic 4-bytes-per-token heuristic.
 #[inline]
@@ -108,20 +118,32 @@ fn compute_positional_diff_ops<'a>(old_lines: &[&'a str], new_lines: &[&'a str])
             ops.push(DiffOp::Delete(i));
         }
     } else if m.saturating_mul(n) <= 2_500_000 {
+        let old_hashes: Vec<u64> = old_lines[prefix..old_end]
+            .iter()
+            .map(|l| hash_line_fx(l))
+            .collect();
+        let new_hashes: Vec<u64> = new_lines[prefix..new_end]
+            .iter()
+            .map(|l| hash_line_fx(l))
+            .collect();
         let stride = n + 1;
         let mut dp = vec![0u32; (m + 1) * stride];
         for i in (0..m).rev() {
+            let oh = old_hashes[i];
+            let ol = old_lines[prefix + i];
+            let row = i * stride;
+            let next_row = (i + 1) * stride;
             for j in (0..n).rev() {
-                dp[i * stride + j] = if old_lines[prefix + i] == new_lines[prefix + j] {
-                    dp[(i + 1) * stride + (j + 1)] + 1
+                dp[row + j] = if oh == new_hashes[j] && ol == new_lines[prefix + j] {
+                    dp[next_row + j + 1] + 1
                 } else {
-                    dp[(i + 1) * stride + j].max(dp[i * stride + (j + 1)])
+                    dp[next_row + j].max(dp[row + j + 1])
                 };
             }
         }
         let (mut i, mut j) = (0usize, 0usize);
         while i < m && j < n {
-            if old_lines[prefix + i] == new_lines[prefix + j] {
+            if old_hashes[i] == new_hashes[j] && old_lines[prefix + i] == new_lines[prefix + j] {
                 ops.push(DiffOp::Equal(prefix + i, prefix + j));
                 i += 1;
                 j += 1;
@@ -157,24 +179,61 @@ fn compute_positional_diff_ops<'a>(old_lines: &[&'a str], new_lines: &[&'a str])
     ops
 }
 
-/// Computes exact positional `(lines_added, lines_removed)` between two text snapshots.
+/// Computes exact positional `(lines_added, lines_removed)` between two text snapshots
+/// using O(min(m, n)) rolling two-row LCS DP (zero `Vec<DiffOp>`, ~1,000× lower peak RAM).
 pub fn count_diff_line_stats(old_text: &str, new_text: &str) -> (usize, usize) {
     if old_text == new_text {
         return (0, 0);
     }
     let old_lines: Vec<&str> = old_text.lines().collect();
     let new_lines: Vec<&str> = new_text.lines().collect();
-    let ops = compute_positional_diff_ops(&old_lines, &new_lines);
-    let mut added = 0usize;
-    let mut removed = 0usize;
-    for op in ops {
-        match op {
-            DiffOp::Insert(_) => added += 1,
-            DiffOp::Delete(_) => removed += 1,
-            DiffOp::Equal(_, _) => {}
-        }
+
+    let mut prefix = 0usize;
+    while prefix < old_lines.len()
+        && prefix < new_lines.len()
+        && old_lines[prefix] == new_lines[prefix]
+    {
+        prefix += 1;
     }
-    (added, removed)
+    let mut old_end = old_lines.len();
+    let mut new_end = new_lines.len();
+    while old_end > prefix && new_end > prefix && old_lines[old_end - 1] == new_lines[new_end - 1] {
+        old_end -= 1;
+        new_end -= 1;
+    }
+
+    let m = old_end - prefix;
+    let n = new_end - prefix;
+    if m == 0 || n == 0 || m.saturating_mul(n) > 2_500_000 {
+        return (n, m);
+    }
+
+    let old_slice = &old_lines[prefix..old_end];
+    let new_slice = &new_lines[prefix..new_end];
+    let (long, short) = if m >= n {
+        (old_slice, new_slice)
+    } else {
+        (new_slice, old_slice)
+    };
+    let short_hashes: Vec<u64> = short.iter().map(|l| hash_line_fx(l)).collect();
+    let mut prev = vec![0u32; short.len() + 1];
+    let mut curr = vec![0u32; short.len() + 1];
+
+    for &ll in long {
+        let lh = hash_line_fx(ll);
+        curr[0] = 0;
+        for (j, (&sl, &sh)) in short.iter().zip(&short_hashes).enumerate() {
+            curr[j + 1] = if lh == sh && ll == sl {
+                prev[j] + 1
+            } else {
+                prev[j + 1].max(curr[j])
+            };
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+
+    let lcs = prev[short.len()] as usize;
+    (n.saturating_sub(lcs), m.saturating_sub(lcs))
 }
 
 /// Renders a positional LCS hunked unified diff AND returns `(unified_diff, lines_added, lines_removed)` in a single DP pass.

@@ -143,9 +143,9 @@ pub fn resolve_and_verify_workspace_path(cwd: &Path, raw: &str) -> Result<PathBu
     Ok(canon_target)
 }
 
-/// Reads a UTF-8 text file up to `max_bytes`, verifying regular-file type & size on BOTH the path
-/// metadata and the opened file descriptor (`f.metadata()`) to prevent TOCTOU FIFO/device reads.
-pub fn read_text_file_bounded(path: &Path, max_bytes: usize) -> Result<String, String> {
+/// Reads raw bytes from a regular file up to `max_bytes`, verifying regular-file type & size on
+/// BOTH path metadata and the opened file descriptor (`f.metadata()`) to prevent TOCTOU FIFO/OOM reads.
+pub fn read_bytes_bounded(path: &Path, max_bytes: usize) -> Result<Vec<u8>, String> {
     let meta =
         fs::metadata(path).map_err(|e| format!("Failed to stat '{}': {e}", path.display()))?;
     if !meta.is_file() {
@@ -175,7 +175,7 @@ pub fn read_text_file_bounded(path: &Path, max_bytes: usize) -> Result<String, S
             max_bytes
         ));
     }
-    let mut buf = Vec::new();
+    let mut buf = Vec::with_capacity((fd_meta.len() as usize).min(max_bytes));
     f.take(max_bytes as u64 + 1)
         .read_to_end(&mut buf)
         .map_err(|e| format!("Failed to read '{}': {e}", path.display()))?;
@@ -186,6 +186,13 @@ pub fn read_text_file_bounded(path: &Path, max_bytes: usize) -> Result<String, S
             max_bytes
         ));
     }
+    Ok(buf)
+}
+
+/// Reads a UTF-8 text file up to `max_bytes`, verifying regular-file type & size on BOTH the path
+/// metadata and the opened file descriptor (`f.metadata()`) to prevent TOCTOU FIFO/device reads.
+pub fn read_text_file_bounded(path: &Path, max_bytes: usize) -> Result<String, String> {
+    let buf = read_bytes_bounded(path, max_bytes)?;
     String::from_utf8(buf).map_err(|e| format!("Failed to read '{}' as UTF-8: {e}", path.display()))
 }
 
@@ -225,8 +232,30 @@ pub fn read_searchable_text_file_bounded(path: &Path, max_bytes: usize) -> Resul
     String::from_utf8(buf).map_err(|_| "non-utf8 skipped".to_string())
 }
 
+struct AtomicTempGuard {
+    path: Option<PathBuf>,
+}
+
+impl AtomicTempGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for AtomicTempGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.path.take() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
 /// Writes bytes atomically via a unique PID+timestamp+sequence sibling temp file + `sync_all` +
-/// `fs::rename`, preserving existing file permissions and cleaning up temp files on error.
+/// `fs::rename`, preserving existing file permissions and cleaning up temp files on error or panic.
 pub fn atomic_write_file_raw(target: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create parent dirs: {e}"))?;
@@ -243,13 +272,13 @@ pub fn atomic_write_file_raw(target: &Path, bytes: &[u8]) -> Result<(), String> 
         now_ms(),
         seq
     ));
+    let mut guard = AtomicTempGuard::new(tmp_path.clone());
     let write_res = (|| -> std::io::Result<()> {
         let mut f = fs::File::create(&tmp_path)?;
         f.write_all(bytes)?;
         f.sync_all()
     })();
     if let Err(e) = write_res {
-        let _ = fs::remove_file(&tmp_path);
         return Err(format!(
             "Failed to write temp file for '{}': {e}",
             target.display()
@@ -258,13 +287,9 @@ pub fn atomic_write_file_raw(target: &Path, bytes: &[u8]) -> Result<(), String> 
     if let Some(perms) = existing_perms {
         let _ = fs::set_permissions(&tmp_path, perms);
     }
-    if let Err(e) = fs::rename(&tmp_path, target) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(format!(
-            "Failed to commit '{}' atomically: {e}",
-            target.display()
-        ));
-    }
+    fs::rename(&tmp_path, target)
+        .map_err(|e| format!("Failed to commit '{}' atomically: {e}", target.display()))?;
+    guard.disarm();
     Ok(())
 }
 

@@ -10,14 +10,17 @@ use crate::domain::visual_docs::{
     apply_version_to_filename, default_visual_version, render_svg_plate,
     render_visual_guide_markdown, sanitize_visual_filename, synthesize_visual_plan,
 };
-use crate::infrastructure::workspace_fs::atomic_write_file_raw;
+use crate::infrastructure::workspace_fs::{atomic_write_file_raw, read_text_file_bounded};
 use crate::plumbing::path_utils::normalize_slashes;
+use crate::plumbing::traversal_guard::is_ignored_workspace_dir;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const MAX_MARKDOWN_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_DOCS_SCAN_ENTRIES: usize = 50_000;
+const MAX_DOCS_SCAN_DEPTH: usize = 16;
 
 pub fn load_docs_check_config(
     root_dir: &str,
@@ -41,7 +44,7 @@ pub fn load_docs_check_config(
     let Some(cfg_path) = chosen else {
         return Ok(DocsCheckConfig::default());
     };
-    let raw = fs::read_to_string(&cfg_path)
+    let raw = read_text_file_bounded(&cfg_path, 1024 * 1024)
         .map_err(|e| format!("Failed to read docs config '{}': {e}", cfg_path.display()))?;
     serde_json::from_str::<DocsCheckConfig>(&raw)
         .map_err(|e| format!("Invalid JSON in docs config '{}': {e}", cfg_path.display()))
@@ -84,26 +87,29 @@ pub fn run_docs_check(
     all_dirs.insert(".".to_string());
     let mut markdown_files = Vec::new();
 
-    let mut stack = vec![(root.to_path_buf(), String::new())];
-    while let Some((dir, rel_base)) = stack.pop() {
+    let mut budget = MAX_DOCS_SCAN_ENTRIES;
+    let mut stack = vec![(root.to_path_buf(), String::new(), 0usize)];
+    while let Some((dir, rel_base, depth)) = stack.pop() {
+        if budget == 0 {
+            break;
+        }
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() {
+            if budget == 0 {
+                break;
+            }
+            budget = budget.saturating_sub(1);
+            let name_os = entry.file_name();
+            let name = name_os.to_string_lossy();
+            if name.starts_with('.') || name == "out" || is_ignored_workspace_dir(&name) {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.')
-                || matches!(
-                    name.as_str(),
-                    "target" | "node_modules" | "build" | "dist" | "out"
-                )
-            {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
                 continue;
             }
             let rel = if rel_base.is_empty() {
@@ -111,13 +117,22 @@ pub fn run_docs_check(
             } else {
                 format!("{rel_base}/{}", normalize_slashes(&name))
             };
-            if meta.is_dir() {
+            if ft.is_dir() {
                 all_dirs.insert(rel.clone());
-                stack.push((path, rel));
-            } else if meta.is_file() {
+                if depth < MAX_DOCS_SCAN_DEPTH {
+                    stack.push((entry.path(), rel, depth + 1));
+                }
+            } else if ft.is_file() {
                 all_paths.insert(rel.clone());
-                if rel.ends_with(".md") && meta.len() <= MAX_MARKDOWN_BYTES {
-                    if let Ok(content) = fs::read_to_string(&path) {
+                if rel.ends_with(".md")
+                    && entry
+                        .metadata()
+                        .map(|m| m.len() <= MAX_MARKDOWN_BYTES)
+                        .unwrap_or(false)
+                {
+                    if let Ok(content) =
+                        read_text_file_bounded(&entry.path(), MAX_MARKDOWN_BYTES as usize)
+                    {
                         markdown_files.push((rel, content));
                     }
                 }
@@ -266,7 +281,7 @@ pub fn render_visual_plates(
 /// Loads one or more `VisualPlateSpec` entries from a JSON file (accepts an array of specs,
 /// a full `VisualPlan` object, or a single `VisualPlateSpec` object).
 pub fn load_visual_specs_from_file(path: &Path) -> Result<Vec<VisualPlateSpec>, String> {
-    let raw = fs::read_to_string(path)
+    let raw = read_text_file_bounded(path, 4 * 1024 * 1024)
         .map_err(|e| format!("Failed to read visual spec '{}': {e}", path.display()))?;
     if let Ok(arr) = serde_json::from_str::<Vec<VisualPlateSpec>>(&raw) {
         return Ok(arr);

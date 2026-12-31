@@ -12,6 +12,7 @@ use crate::domain::models::{
 };
 use crate::plumbing::comment_styles::extract_header_tag;
 use crate::plumbing::hash_utils::now_ms;
+use crate::plumbing::hygiene_utils::is_sweep_trash_dir_name;
 use crate::plumbing::oxc_analyzer::{analyze_js_ts_file, is_oxc_supported_extension};
 use crate::plumbing::path_utils::{extension_of, normalize_slashes};
 use crate::plumbing::polyglot_scanner::analyze_polyglot_file;
@@ -42,9 +43,10 @@ pub fn is_valid_spider_path(path: &str) -> bool {
     {
         return false;
     }
-    !path
-        .split('/')
-        .any(|seg| matches!(seg, ".." | ".git" | ".broccolidb" | "node_modules"))
+    !path.split('/').any(|seg| {
+        matches!(seg, ".." | ".git" | ".broccolidb" | "node_modules")
+            || is_sweep_trash_dir_name(seg)
+    })
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
@@ -218,7 +220,7 @@ pub fn run_spider_check<S: IWorkspaceScanner, C: IAnalysisCache>(
     }
 
     let mut audit_engine_label = "MEOW-JOY native AST & dependency graph".to_string();
-    let requested_set: HashSet<String> = raw_paths.iter().cloned().collect();
+    let requested_set: HashSet<&str> = raw_paths.iter().map(String::as_str).collect();
 
     if !scannable_targets.is_empty() {
         let scoped_opts = AuditOptions {
@@ -243,7 +245,7 @@ pub fn run_spider_check<S: IWorkspaceScanner, C: IAnalysisCache>(
                 let mut mapped: Vec<(bool, u8, SpiderCheckFinding)> = Vec::new();
                 for diag in report.violations.iter().chain(report.advisories.iter()) {
                     if let Some(f) = diagnostic_to_finding(diag) {
-                        let is_direct = requested_set.contains(&f.path);
+                        let is_direct = requested_set.contains(f.path.as_str());
                         let sev_rank = if f.severity == "error" { 0 } else { 1 };
                         mapped.push((!is_direct, sev_rank, f));
                     }

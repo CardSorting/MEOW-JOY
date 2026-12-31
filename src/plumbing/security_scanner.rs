@@ -8,9 +8,10 @@
 use crate::plumbing::secret_redactor::{
     CredentialDenyScope, DeterministicSecretRedactor, SafetyPolicy,
 };
-use regex::Regex;
+use crate::plumbing::text_diff::safe_utf8_prefix;
+use regex::{Regex, RegexSet};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -359,13 +360,17 @@ fn is_comment_or_regex_line(trimmed: &str) -> bool {
         || trimmed.contains("REDACTED:")
 }
 
-fn redacted_excerpt(line: &str) -> String {
-    let redacted = DeterministicSecretRedactor::redact(line.trim());
+fn format_excerpt_from_redacted(redacted: &str) -> String {
     if redacted.len() > 160 {
-        format!("{}...", &redacted[..157])
+        format!("{}...", safe_utf8_prefix(redacted, 157))
     } else {
-        redacted
+        redacted.to_string()
     }
+}
+
+fn redacted_excerpt(line: &str) -> String {
+    let redacted = DeterministicSecretRedactor::redact_cow(line.trim());
+    format_excerpt_from_redacted(&redacted)
 }
 
 struct RuleSpec {
@@ -541,14 +546,9 @@ const RULE_SPECS: &[RuleSpec] = &[
     },
 ];
 
-fn compiled_rules() -> &'static [(&'static RuleSpec, Regex)] {
-    static COMPILED: OnceLock<Vec<(&'static RuleSpec, Regex)>> = OnceLock::new();
-    COMPILED.get_or_init(|| {
-        RULE_SPECS
-            .iter()
-            .map(|spec| (spec, Regex::new(spec.pattern).unwrap()))
-            .collect()
-    })
+fn compiled_rule_set() -> &'static RegexSet {
+    static SET: OnceLock<RegexSet> = OnceLock::new();
+    SET.get_or_init(|| RegexSet::new(RULE_SPECS.iter().map(|s| s.pattern)).unwrap())
 }
 
 /// Scans a single UTF-8 file for security, supply-chain, agentic, and resilience signals.
@@ -605,19 +605,24 @@ fn scan_hardcoded_secrets(
         if trimmed.len() < 12 || is_comment_or_regex_line(trimmed) {
             continue;
         }
-        let is_pem_header = pem_re.is_match(trimmed);
+        let is_pem_header = trimmed.contains("PRIVATE KEY") && pem_re.is_match(trimmed);
         let redacted = if is_pem_header {
-            "[REDACTED:pem_private_key_block]".to_string()
+            Cow::Borrowed("[REDACTED:pem_private_key_block]")
         } else {
-            DeterministicSecretRedactor::redact(trimmed)
+            DeterministicSecretRedactor::redact_cow(trimmed)
         };
         if !is_pem_header
             && kind == DiscoveredAssetKind::SourceCode
+            && matches!(redacted, Cow::Owned(_))
             && DeterministicSecretRedactor::is_unquoted_code_kv_only(trimmed, &redacted)
         {
             continue;
         }
-        if is_pem_header || (redacted != trimmed && redacted.contains("[REDACTED:")) {
+        if is_pem_header
+            || (matches!(redacted, Cow::Owned(_))
+                && redacted.as_ref() != trimmed
+                && redacted.contains("[REDACTED:"))
+        {
             let effective_test = is_test || in_cfg_test;
             let (sev, conf) = if effective_test {
                 ("low", "low")
@@ -647,7 +652,7 @@ fn scan_hardcoded_secrets(
                 redacted_snippet: if is_pem_header {
                     "[REDACTED:pem_private_key_block]".to_string()
                 } else {
-                    redacted_excerpt(trimmed)
+                    format_excerpt_from_redacted(&redacted)
                 },
                 detection_limitation: "Regex pattern match only; cannot distinguish revoked/dummy values from live credentials without runtime/provider verification.".to_string(),
                 remediation_hint: "Remove hardcoded secrets/private keys from source, rotate compromised credentials immediately, and inject via runtime secret manager.".to_string(),
@@ -781,22 +786,37 @@ fn scan_pattern_rules(
     is_test: bool,
     out: &mut Vec<RawSecuritySignal>,
 ) {
-    let mut matched_per_rule: HashMap<&str, usize> = HashMap::new();
+    let mut applicable_mask = 0u64;
+    for (i, rule) in RULE_SPECS.iter().enumerate() {
+        if rule_applies(rule.scope, kind, lower_path) {
+            applicable_mask |= 1u64 << i;
+        }
+    }
+    if applicable_mask == 0 {
+        return;
+    }
+    let rule_set = compiled_rule_set();
+    let mut matched_counts = [0u8; RULE_SPECS.len()];
     for (idx, line) in content.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() || is_comment_or_regex_line(trimmed) {
             continue;
         }
-        for &(rule, ref re) in compiled_rules() {
-            if !rule_applies(rule.scope, kind, lower_path)
-                || *matched_per_rule.get(rule.rule_id).unwrap_or(&0) >= 3
-                || !re.is_match(trimmed)
-                || (rule.rule_id == "SEC-301"
-                    && (trimmed.contains("& 0o777") || trimmed.contains("&0o777")))
+        let matches = rule_set.matches(trimmed);
+        if !matches.matched_any() {
+            continue;
+        }
+        for rule_idx in matches.iter() {
+            if (applicable_mask & (1u64 << rule_idx)) == 0 || matched_counts[rule_idx] >= 3 {
+                continue;
+            }
+            let rule = &RULE_SPECS[rule_idx];
+            if rule.rule_id == "SEC-301"
+                && (trimmed.contains("& 0o777") || trimmed.contains("&0o777"))
             {
                 continue;
             }
-            *matched_per_rule.entry(rule.rule_id).or_insert(0) += 1;
+            matched_counts[rule_idx] += 1;
             out.push(RawSecuritySignal {
                 rule_id: rule.rule_id.to_string(),
                 category: rule.category.to_string(),

@@ -48,7 +48,8 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEng
         save: bool,
         custom_id: Option<&str>,
     ) -> Result<ArchitecturalBaseline, String> {
-        let (baseline, _, _) = self.analyze_internal(root_dir, use_cache, save, custom_id)?;
+        let (baseline, _, _) =
+            self.analyze_internal(root_dir, use_cache, save, custom_id, false)?;
         Ok(baseline)
     }
 
@@ -84,7 +85,9 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEng
         query: &str,
         use_cache: bool,
     ) -> Result<EntityExplainAnswer, String> {
-        let (baseline, analyses, inv) = self.analyze_internal(root_dir, use_cache, false, None)?;
+        let (baseline, analyses, inv) =
+            self.analyze_internal(root_dir, use_cache, false, None, true)?;
+        let inv = inv.expect("inventory retained when retain_inventory=true");
         explain_entity(&baseline, query, &analyses, &inv)
     }
 
@@ -93,7 +96,8 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEng
         root_dir: &str,
         use_cache: bool,
     ) -> Result<Vec<RemediationProposal>, String> {
-        let (mut baseline, _, _) = self.analyze_internal(root_dir, use_cache, false, None)?;
+        let (mut baseline, _, _) =
+            self.analyze_internal(root_dir, use_cache, false, None, false)?;
         let decisions = self.store.load_decisions(root_dir)?;
         for p in &mut baseline.proposals {
             if let Some(latest) = decisions
@@ -123,7 +127,7 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEng
                 "Invalid decision status `{status}` (expected approved|rejected|deferred)"
             ));
         }
-        let (baseline, _, _) = self.analyze_internal(root_dir, use_cache, false, None)?;
+        let (baseline, _, _) = self.analyze_internal(root_dir, use_cache, false, None, false)?;
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -169,7 +173,8 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEng
         use_cache: bool,
         save: bool,
         custom_id: Option<&str>,
-    ) -> Result<(ArchitecturalBaseline, Vec<FileAnalysis>, BuiltInventory), String> {
+        retain_inventory: bool,
+    ) -> Result<(ArchitecturalBaseline, Vec<FileAnalysis>, Option<BuiltInventory>), String> {
         let start = Instant::now();
         let config = self.scanner.load_config(root_dir)?;
         let scanned = self.scanner.scan_workspace(root_dir, &config)?;
@@ -249,18 +254,41 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEng
             None => format!("base_{}_{}", now_ms, &merkle_root[..8]),
         };
 
+        let (workspace, subsystems, classes, functions, responsibilities, states, kept_inv) =
+            if retain_inventory {
+                (
+                    inv.workspace.clone(),
+                    inv.subsystems.clone(),
+                    inv.classes.clone(),
+                    inv.functions.clone(),
+                    inv.responsibilities.clone(),
+                    inv.states.clone(),
+                    Some(inv),
+                )
+            } else {
+                (
+                    inv.workspace,
+                    inv.subsystems,
+                    inv.classes,
+                    inv.functions,
+                    inv.responsibilities,
+                    inv.states,
+                    None,
+                )
+            };
+
         let baseline = ArchitecturalBaseline {
             baseline_id,
             analysis_version: format!("arch-v{}", env!("CARGO_PKG_VERSION")),
             root_dir: root_dir.to_string(),
             merkle_root,
             created_epoch_ms: now_ms,
-            workspace: inv.workspace.clone(),
-            subsystems: inv.subsystems.clone(),
-            classes: inv.classes.clone(),
-            functions: inv.functions.clone(),
-            responsibilities: inv.responsibilities.clone(),
-            states: inv.states.clone(),
+            workspace,
+            subsystems,
+            classes,
+            functions,
+            responsibilities,
+            states,
             findings,
             proposals,
             economics,
@@ -270,6 +298,6 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache, B: IArchBaselineStore> ArchEng
             self.store.save_baseline(&baseline)?;
         }
 
-        Ok((baseline, analyses, inv))
+        Ok((baseline, analyses, kept_inv))
     }
 }

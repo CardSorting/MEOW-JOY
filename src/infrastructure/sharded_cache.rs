@@ -8,7 +8,7 @@
 
 use crate::plumbing::intrusive_lru::IntrusiveLru;
 use crate::plumbing::jsonb::shard_index_for_id;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -124,6 +124,7 @@ impl<V: Clone> ShardedLruCache<V> {
 struct FlightSlot<V> {
     done: Mutex<Option<Result<V, String>>>,
     cvar: Condvar,
+    followers: AtomicUsize,
 }
 
 impl<V> FlightSlot<V> {
@@ -131,6 +132,7 @@ impl<V> FlightSlot<V> {
         Self {
             done: Mutex::new(None),
             cvar: Condvar::new(),
+            followers: AtomicUsize::new(0),
         }
     }
 
@@ -148,13 +150,18 @@ impl<V> FlightSlot<V> {
 struct LeaderGuard<'a, V: Clone> {
     group: &'a SingleFlightGroup<V>,
     shard_idx: usize,
-    key: String,
+    key: Arc<str>,
     slot: Arc<FlightSlot<V>>,
+    unregistered: bool,
     completed: bool,
 }
 
-impl<V: Clone> Drop for LeaderGuard<'_, V> {
-    fn drop(&mut self) {
+impl<V: Clone> LeaderGuard<'_, V> {
+    fn unregister(&mut self) {
+        if self.unregistered {
+            return;
+        }
+        self.unregistered = true;
         {
             let mut map = self.group.shards[self.shard_idx]
                 .lock()
@@ -166,9 +173,16 @@ impl<V: Clone> Drop for LeaderGuard<'_, V> {
             }
         }
         self.group.inflight.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl<V: Clone> Drop for LeaderGuard<'_, V> {
+    fn drop(&mut self) {
+        self.unregister();
         if !self.completed {
-            self.slot
-                .finish(Err("SINGLE_FLIGHT_LEADER_ABORTED: leader exited unexpectedly".to_string()));
+            self.slot.finish(Err(
+                "SINGLE_FLIGHT_LEADER_ABORTED: leader exited unexpectedly".to_string(),
+            ));
         }
     }
 }
@@ -183,10 +197,13 @@ pub struct SingleFlightStats {
     pub deadline_timeouts: u64,
 }
 
-/// Sharded N->1 Single-Flight Coalescer with bounded `Condvar::wait_timeout` follower deadlines
-/// and fail-closed `max_inflight` saturation cap (`SEC-701` / `SEC-705` compliant).
+type FlightShardMap<V> = FxHashMap<Arc<str>, Arc<FlightSlot<V>>>;
+
+/// Sharded N->1 Single-Flight Coalescer with `FxHashMap` + `Arc<str>` single-alloc keys,
+/// zero-clone uncontended fast path (skips `result.clone()` when 0 followers attached),
+/// bounded `Condvar::wait_timeout` deadlines, and fail-closed `max_inflight` saturation cap.
 pub struct SingleFlightGroup<V: Clone> {
-    shards: Vec<Mutex<HashMap<String, Arc<FlightSlot<V>>>>>,
+    shards: Vec<Mutex<FlightShardMap<V>>>,
     max_inflight: usize,
     wait_timeout: Duration,
     inflight: AtomicUsize,
@@ -199,7 +216,9 @@ pub struct SingleFlightGroup<V: Clone> {
 impl<V: Clone> SingleFlightGroup<V> {
     pub fn new(shard_count: usize, max_inflight: usize, wait_timeout: Duration) -> Self {
         let count = shard_count.clamp(1, 64);
-        let shards = (0..count).map(|_| Mutex::new(HashMap::new())).collect();
+        let shards = (0..count)
+            .map(|_| Mutex::new(FxHashMap::default()))
+            .collect();
         Self {
             shards,
             max_inflight: max_inflight.max(1),
@@ -218,15 +237,16 @@ impl<V: Clone> SingleFlightGroup<V> {
     {
         let shard_idx = shard_index_for_id(key, self.shards.len());
         let follower_slot: Option<Arc<FlightSlot<V>>>;
-        let leader_slot: Option<Arc<FlightSlot<V>>>;
+        let leader_entry: Option<(Arc<str>, Arc<FlightSlot<V>>)>;
 
         {
             let mut map = self.shards[shard_idx]
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             if let Some(existing) = map.get(key) {
+                existing.followers.fetch_add(1, Ordering::AcqRel);
                 follower_slot = Some(Arc::clone(existing));
-                leader_slot = None;
+                leader_entry = None;
             } else {
                 let prev = self.inflight.fetch_add(1, Ordering::AcqRel);
                 if prev >= self.max_inflight {
@@ -237,10 +257,11 @@ impl<V: Clone> SingleFlightGroup<V> {
                         prev, self.max_inflight
                     ));
                 }
+                let shared_key: Arc<str> = Arc::from(key);
                 let slot = Arc::new(FlightSlot::new());
-                map.insert(key.to_string(), Arc::clone(&slot));
+                map.insert(Arc::clone(&shared_key), Arc::clone(&slot));
                 follower_slot = None;
-                leader_slot = Some(slot);
+                leader_entry = Some((shared_key, slot));
             }
         }
 
@@ -274,17 +295,23 @@ impl<V: Clone> SingleFlightGroup<V> {
                 .unwrap_or_else(|| Err("SINGLE_FLIGHT_EMPTY_RESULT".to_string()));
         }
 
-        let slot = leader_slot.expect("leader slot present");
+        let (shared_key, slot) = leader_entry.expect("leader slot present");
         let mut guard = LeaderGuard {
             group: self,
             shard_idx,
-            key: key.to_string(),
+            key: shared_key,
             slot: Arc::clone(&slot),
+            unregistered: false,
             completed: false,
         };
         self.leaders_executed.fetch_add(1, Ordering::Relaxed);
         let result = work();
-        slot.finish(result.clone());
+        // Unregister BEFORE checking follower count so no new follower can attach afterward.
+        // If zero followers attached (the uncontended fast path), skip cloning `result` entirely!
+        guard.unregister();
+        if slot.followers.load(Ordering::Acquire) > 0 {
+            slot.finish(result.clone());
+        }
         guard.completed = true;
         result
     }

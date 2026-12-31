@@ -15,7 +15,6 @@ use crate::domain::trust_models::{
     VerificationLevel,
 };
 use crate::domain::visual_docs::{VisualPlateSpec, VisualTheme};
-use crate::plumbing::fifo_queue::PriorityFifoQueue;
 use crate::plumbing::secret_redactor::DeterministicSecretRedactor;
 use crate::ui::arch_formatters::{
     format_arch_baseline_text, format_arch_diff_text, format_arch_explain_text,
@@ -960,9 +959,12 @@ pub fn serve_stdio_ndjson() -> Result<(), String> {
         .map_err(|e| format!("stdout flush failed: {e}"))?;
 
     let mut buf = Vec::with_capacity(4096);
-    let mut admission = PriorityFifoQueue::<String>::new(256, 8 * 1024 * 1024);
     loop {
-        buf.clear();
+        if buf.capacity() > 64 * 1024 {
+            buf = Vec::with_capacity(4096);
+        } else {
+            buf.clear();
+        }
         let mut total = 0usize;
         let mut oversized = false;
         loop {
@@ -1009,21 +1011,7 @@ pub fn serve_stdio_ndjson() -> Result<(), String> {
             if trimmed.is_empty() {
                 continue;
             }
-            let prio = if trimmed.contains("\"shutdown\"")
-                || trimmed.contains("\"hello\"")
-                || trimmed.contains("\"cache.stats\"")
-            {
-                100
-            } else {
-                10
-            };
-            match admission.try_enqueue(trimmed.to_string(), prio, trimmed.len().max(1)) {
-                Ok(_) => {
-                    let (_, _, frame) = admission.dequeue().expect("enqueued frame");
-                    dispatch_json_line(&frame)
-                }
-                Err(e) => ProtocolResponse::err("", "QUEUE_SATURATED", e),
-            }
+            dispatch_json_line(trimmed)
         };
         let is_shutdown = resp
             .result
@@ -1031,9 +1019,14 @@ pub fn serve_stdio_ndjson() -> Result<(), String> {
             .and_then(|r| r.get("shutdown"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let encoded = serde_json::to_string(&resp)
-            .unwrap_or_else(|_| r#"{"v":1,"id":"","ok":false,"error":{"code":"SERIALIZE_ERROR","message":"failed"}}"#.into());
-        writeln!(writer, "{encoded}").map_err(|e| format!("stdout write failed: {e}"))?;
+        if serde_json::to_writer(&mut writer, &resp).is_err() {
+            let _ = writer.write_all(
+                br#"{"v":1,"id":"","ok":false,"error":{"code":"SERIALIZE_ERROR","message":"failed"}}"#,
+            );
+        }
+        writer
+            .write_all(b"\n")
+            .map_err(|e| format!("stdout write failed: {e}"))?;
         writer
             .flush()
             .map_err(|e| format!("stdout flush failed: {e}"))?;

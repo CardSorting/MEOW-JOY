@@ -102,10 +102,14 @@ pub fn build_directory_tree_with_cancel<F>(
         if ft.is_symlink() {
             continue;
         }
-        let name = e.file_name().to_string_lossy().into_owned();
+        let name_os = e.file_name();
+        let name_cow = name_os.to_string_lossy();
+        if is_ignored_workspace_dir(name_cow.as_ref()) {
+            continue;
+        }
         let p = e.path();
-        if !is_ignored_workspace_dir(&name) && verify_canonical_non_symlink_access(&p).is_ok() {
-            filtered.push((p, name, ft.is_dir()));
+        if verify_canonical_non_symlink_access(&p).is_ok() {
+            filtered.push((p, name_cow.into_owned(), ft.is_dir()));
         }
     }
     filtered.sort_by(|a, b| match (a.2, b.2) {
@@ -173,6 +177,43 @@ where
     }
 }
 
+#[inline]
+fn line_may_declare_symbol(trimmed: &str) -> bool {
+    if trimmed.len() < 4 {
+        return false;
+    }
+    let first = trimmed.as_bytes()[0];
+    if !first.is_ascii_alphabetic() {
+        return false;
+    }
+    trimmed.contains("fn ")
+        || trimmed.contains("struct ")
+        || trimmed.contains("enum ")
+        || trimmed.contains("trait ")
+        || trimmed.contains("class ")
+        || trimmed.contains("interface ")
+        || trimmed.contains("type ")
+        || trimmed.contains("function ")
+        || trimmed.contains("def ")
+        || trimmed.contains("func ")
+}
+
+#[inline]
+fn contains_ascii_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if !haystack.is_ascii() || !needle_lower.is_ascii() {
+        return haystack.to_lowercase().contains(needle_lower);
+    }
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len())
+        .any(|w| w.iter().zip(n).all(|(&a, &b)| a.to_ascii_lowercase() == b))
+}
 pub fn extract_workspace_symbols(
     target: &Path,
     cwd: &Path,
@@ -259,6 +300,10 @@ where
             if line_idx & 0xFF == 0 && is_cancelled() {
                 return results;
             }
+            let trimmed = line.trim_start();
+            if !line_may_declare_symbol(trimmed) {
+                continue;
+            }
             for &(kind, ref re) in patterns {
                 if let Some(kf) = kind_filter {
                     if kf != kind {
@@ -267,7 +312,7 @@ where
                 }
                 if let Some(caps) = re.captures(line) {
                     let sym_name = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-                    if lower_query.is_empty() || sym_name.to_lowercase().contains(&lower_query) {
+                    if contains_ascii_case_insensitive(sym_name, &lower_query) {
                         results.push(json!({
                             "name": sym_name,
                             "kind": kind,
@@ -344,7 +389,7 @@ where
             if hits.len() >= max_results || budget.is_exhausted() || is_cancelled() {
                 break;
             }
-            if entry.depth > 12 || entry.likely_binary {
+            if entry.depth > 12 || entry.likely_binary || entry.size_bytes > 2 * 1024 * 1024 {
                 continue;
             }
             search_file_lines(

@@ -1,5 +1,5 @@
 <!-- [LAYER: UI] -->
-<!-- [DOC-VERSION: v1.0.0] -->
+<!-- [DOC-VERSION: v2.0.0] -->
 # MEOW-JOY
 
 **Standalone, memory-safe Rust package library and native CLI for multi-million-LOC Joyzoning architectural conformance, Repo Rot & Sediment forensics, surgical healing, and bounded Zenith convergence loops.**
@@ -57,6 +57,12 @@ meow-joy explain SPI-115
 meow-joy explain TRUST
 meow-joy explain SEC-001
 
+# Workspace Build-Cache Hygiene (zero-Git-pollution external .trash staging & strict read-only audit)
+meow-joy hygiene audit /path/to/any-repo
+meow-joy hygiene sweep /path/to/any-repo
+meow-joy hygiene sweep /path/to/any-repo --force
+meow-joy hygiene status /path/to/any-repo
+
 # TRUST & INTEGRITY — Zenith Assurance security scanning, drift diff, §43 review, verification & skill deployment
 meow-joy trust scan /path/to/any-repo --mode full-audit --fail-on high --save
 meow-joy trust scan /path/to/any-repo --mode supply-chain --format sarif
@@ -92,21 +98,22 @@ println!("Status: {} | Rot Index: {:.1}% | {:.1}ms",
     report.summary.status, report.summary.rot_index, report.telemetry.total_ms);
 ```
 
-## Release Benchmarks & Zenith Documentation
+## Release Benchmarks & Zenith Documentation (v2.0.0)
 
-Empirical measurements for `./target/release/meow-joy` (`7.12 MB` stripped LTO binary, macOS-26.5.1-arm64, 10 CPUs, `rustc 1.88.0`, auditing MEOW-JOY's 98 source files / 41,122 LOC / 278 edges):
+Empirical measurements for `./target/release/meow-joy` (`8.30 MB` stripped LTO binary, macOS-26.5.1-arm64, 10 CPUs, `rustc 1.88.0`, auditing MEOW-JOY's 118 source files / 56,018 LOC / 346 edges and 158 trust files):
 
 | Workload | Median Wall Time | Highlight |
 | :--- | :---: | :--- |
-| `docs-check . --json` | **6.79 ms** | Fail-closed Markdown & relative link verification |
-| `check --rot-local --neighborhood 1` | **19.27 ms** | 1-hop neighborhood rot check (**1.97x** vs cold) |
-| `check --theme zenith` (warm cache) | **19.98 ms** | **1.90x** faster than cold (`38.02 ms`), `96.02%` stability, `100.0%` rot |
-| `trust scan . --mode full-audit` | **33.04 ms** | 125 files, 17 `SEC-xxx` rules, `+0.28 ms` BLAKE3 ledger seal (`--save`) |
-| `doctor .` (parallel 5-pillar) | **346.88 ms** | **1.61x** faster than sequential (`560.0 ms`), includes `target/` hygiene scan |
-| `init <external-repo> --force` | **214.64 ms** | One-command onboarding (skills, baselines, 5-pillar doctor) |
+| `docs-check . --json` | **8.71 ms** | Bounded reads, `[LAYER]` tags & fail-closed link verification |
+| `check --rot-local --neighborhood 1` | **22.28 ms** | 1-hop neighborhood rot check (**1.95x** vs cold) |
+| `check --theme zenith` (warm cache) | **23.05 ms** | **1.88x** faster than cold (`43.37 ms`), `95.3%` stability, `100.0%` rot |
+| `trust scan . --mode full-audit` | **31.48 ms** | 158 files (`RegexSet` DFAs: **+33% files/ms** vs v1.0.0), `33.99 ms` with `--save` |
+| `hygiene audit .` | **350.00 ms** | Audits `9.32 GB` `target/` with **0 state files/dirs written** |
+| `doctor .` (parallel 5-pillar) | **387.59 ms** | Parallel 5-pillar diagnostic (includes `9.32 GB` `target/` hygiene walk) |
 
-- **Empirical Benchmark Report**: [docs/BENCHMARKS_v1.0.0.md](./docs/BENCHMARKS_v1.0.0.md)
-- **Zenith Assurance Changelog (Passes 1–5)**: [docs/CHANGELOG_ZENITH_v1.0.0.md](./docs/CHANGELOG_ZENITH_v1.0.0.md)
+- **Empirical Benchmark Report**: [docs/BENCHMARKS_v2.0.0.md](./docs/BENCHMARKS_v2.0.0.md)
+- **Zenith Hardening & Excavation Changelog (Passes 1–8)**: [docs/CHANGELOG_ZENITH_v2.0.0.md](./docs/CHANGELOG_ZENITH_v2.0.0.md)
+- **Workspace Hygiene Sweeper & State-IO Hardening**: [docs/SWEEPER_HARDENING_v2.0.0.md](./docs/SWEEPER_HARDENING_v2.0.0.md)
 - **Grounded 16:9 Visual Plates & Guide**: [docs/visuals/VISUAL_GUIDE.md](./docs/visuals/VISUAL_GUIDE.md)
 
 ## Self-Joyzoned 5-Zone Architecture

@@ -3,6 +3,7 @@
 //! allocation, and PID-identity-verified port reclamation.
 
 use crate::infrastructure::hygiene_ops::run_command_with_timeout;
+use crate::infrastructure::workspace_fs::read_text_file_bounded;
 use crate::plumbing::hash_utils::fnv1a_32;
 use crate::plumbing::project_run_diagnostics::infer_node_script_preview_url;
 use serde::{Deserialize, Serialize};
@@ -124,7 +125,7 @@ pub fn discover_workspace_targets(
             "yarn" => "yarn",
             _ => "npm run",
         };
-        if let Ok(raw) = std::fs::read_to_string(workspace_root.join("package.json")) {
+        if let Ok(raw) = read_text_file_bounded(&workspace_root.join("package.json"), 1024 * 1024) {
             if let Ok(pkg) = serde_json::from_str::<Value>(&raw) {
                 if let Some(scripts) = pkg.get("scripts").and_then(Value::as_object) {
                     for (script_key, id, label) in [
@@ -266,7 +267,7 @@ pub fn discover_workspace_targets(
 
     // 7. Makefile targets
     if workspace_root.join("Makefile").exists() {
-        if let Ok(makefile) = std::fs::read_to_string(workspace_root.join("Makefile")) {
+        if let Ok(makefile) = read_text_file_bounded(&workspace_root.join("Makefile"), 512 * 1024) {
             for (name, id, label) in [
                 ("run", "make-run", "Run Project (make run)"),
                 ("dev", "make-dev", "Development Target (make dev)"),

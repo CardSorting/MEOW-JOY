@@ -466,6 +466,11 @@ pub fn hygiene_status(
     WorkspaceHygieneSweeper::with_state_dir(state_dir).status_snapshot(Path::new(root_dir), policy)
 }
 
+/// Explicitly prunes dead/expired external hygiene state directories and orphan trash staging dirs.
+pub fn hygiene_prune_state(state_dir: Option<PathBuf>) -> usize {
+    crate::infrastructure::hygiene_ops::prune_hygiene_state_root(state_dir.as_deref(), None, true)
+}
+
 /// Runs native Documentation Sovereignty & Diátaxis Guardrails verification on `root_dir`.
 pub fn docs_check(
     root_dir: &str,

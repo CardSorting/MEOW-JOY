@@ -213,6 +213,13 @@ struct CacheSnapshot {
     entries: HashMap<String, FileAnalysis>,
 }
 
+/// Zero-clone serialization view eliminating a full `HashMap<String, FileAnalysis>` clone on `save()`.
+#[derive(Serialize)]
+struct CacheSnapshotRef<'a> {
+    schema_version: u32,
+    entries: &'a HashMap<String, FileAnalysis>,
+}
+
 #[derive(Debug, Clone)]
 pub struct BinaryDiskCache {
     cache_root: PathBuf,
@@ -260,7 +267,10 @@ impl IAnalysisCache for BinaryDiskCache {
             }
         }
         L1_MISSES.fetch_add(1, Ordering::Relaxed);
-        let Ok(bytes) = fs::read(&path) else {
+        const MAX_DISK_CACHE_BYTES: usize = 64 * 1024 * 1024;
+        let Ok(bytes) =
+            crate::infrastructure::workspace_fs::read_bytes_bounded(&path, MAX_DISK_CACHE_BYTES)
+        else {
             return HashMap::new();
         };
         let Some(snapshot) = decode_cache_snapshot(&bytes) else {
@@ -269,7 +279,7 @@ impl IAnalysisCache for BinaryDiskCache {
         if snapshot.schema_version != CACHE_SCHEMA_VERSION {
             return HashMap::new();
         }
-        if let Some((len, mtime_ns)) = disk_stat_stamp(&path) {
+        if let Some((len, mtime_ns)) = disk_stamp.or_else(|| disk_stat_stamp(&path)) {
             let approx = (snapshot.entries.len() * 512).max(1024);
             hot_analysis_cache().insert(
                 key,
@@ -288,9 +298,9 @@ impl IAnalysisCache for BinaryDiskCache {
     fn save(&self, root_dir: &str, entries: &HashMap<String, FileAnalysis>) -> Result<(), String> {
         let path = self.cache_file_for(root_dir);
         let key = path.to_string_lossy().into_owned();
-        let snapshot = CacheSnapshot {
+        let snapshot = CacheSnapshotRef {
             schema_version: CACHE_SCHEMA_VERSION,
-            entries: entries.clone(),
+            entries,
         };
         let raw_bincode = bincode::serialize(&snapshot)
             .map_err(|e| format!("Failed to encode cache snapshot: {e}"))?;

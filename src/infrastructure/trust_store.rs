@@ -14,6 +14,7 @@ use crate::infrastructure::state_io::{
     default_state_subdir, locked_read_json, locked_update_optional_json, locked_write_json,
     write_bytes_atomic,
 };
+use crate::infrastructure::workspace_fs::{read_bytes_bounded, read_text_file_bounded};
 use crate::plumbing::path_utils::{matches_glob_pattern, normalize_slashes};
 use crate::plumbing::rot_healer::blake3_hex;
 use crate::plumbing::secret_redactor::{CredentialDenyScope, DeterministicSecretRedactor};
@@ -21,6 +22,7 @@ use crate::plumbing::security_scanner::{
     DiscoveredAssetKind, FileSurfaceSignals, RawSecuritySignal, classify_asset_kind,
     detect_ecosystem, extract_surface_signals, scan_file_security, scan_sensitive_path_signal,
 };
+use crate::plumbing::traversal_guard::{is_ignored_workspace_dir, is_likely_binary_extension};
 use crate::plumbing::trust_manifests::{
     CodeOwnerRule, InlineSuppression, extract_inline_suppressions, parse_codeowners,
     resolve_codeowner, scan_manifest_and_ci_security,
@@ -34,27 +36,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_TRUST_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_TRUST_WALK_ENTRIES: usize = 100_000;
 
-const EXCLUDED_DIRS: &[&str] = &[
-    ".git",
-    "target",
-    "node_modules",
-    "dist",
-    "build",
-    ".build",
-    ".swiftpm",
-    ".wrangler",
-    ".turbo",
-    ".next",
-    ".nuxt",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".meow-cache",
-    ".meow-state",
-    ".meow-joy-archive",
-    "vendor",
-];
+#[inline]
+fn is_trust_excluded_dir(name: &str) -> bool {
+    is_ignored_workspace_dir(name) || matches!(name, ".swiftpm" | ".meow-joy-archive")
+}
 
 #[derive(Debug, Default, Clone)]
 pub struct FsTrustScanner;
@@ -82,13 +69,13 @@ struct PerFileResult {
 }
 
 fn is_excluded_rel(rel: &str) -> bool {
-    rel.split('/').any(|seg| EXCLUDED_DIRS.contains(&seg))
+    rel.split('/').any(is_trust_excluded_dir)
 }
 
 fn load_codeowners(canon_root: &Path) -> (Option<String>, Vec<CodeOwnerRule>) {
     for rel in [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] {
         let p = canon_root.join(rel);
-        if let Ok(raw) = fs::read_to_string(&p) {
+        if let Ok(raw) = read_text_file_bounded(&p, 1024 * 1024) {
             return (Some(rel.to_string()), parse_codeowners(&raw));
         }
     }
@@ -96,7 +83,7 @@ fn load_codeowners(canon_root: &Path) -> (Option<String>, Vec<CodeOwnerRule>) {
 }
 
 fn load_gitignore_patterns(canon_root: &Path) -> Vec<String> {
-    let Ok(raw) = fs::read_to_string(canon_root.join(".gitignore")) else {
+    let Ok(raw) = read_text_file_bounded(&canon_root.join(".gitignore"), 1024 * 1024) else {
         return Vec::new();
     };
     raw.lines()
@@ -149,7 +136,7 @@ fn collect_walk_candidates(canon_root: &Path) -> WalkSummary {
         .git_global(false)
         .git_exclude(false)
         .filter_entry(|e| {
-            e.depth() == 0 || !EXCLUDED_DIRS.contains(&e.file_name().to_string_lossy().as_ref())
+            e.depth() == 0 || !is_trust_excluded_dir(&e.file_name().to_string_lossy())
         });
 
     let mut summary = WalkSummary {
@@ -160,7 +147,7 @@ fn collect_walk_candidates(canon_root: &Path) -> WalkSummary {
         skipped_symlinks: 0,
         inaccessible: 0,
     };
-    for entry_res in builder.build() {
+    for entry_res in builder.build().take(MAX_TRUST_WALK_ENTRIES) {
         let Ok(entry) = entry_res else {
             summary.inaccessible += 1;
             continue;
@@ -241,7 +228,12 @@ fn inspect_single_file(
         });
     }
 
-    let Ok(bytes) = fs::read(abs_path) else {
+    if is_likely_binary_extension(&rel) {
+        ctx.skipped_binary.fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
+
+    let Ok(bytes) = read_bytes_bounded(abs_path, MAX_TRUST_FILE_BYTES as usize) else {
         ctx.read_errors.fetch_add(1, Ordering::Relaxed);
         return None;
     };
@@ -335,16 +327,16 @@ impl ITrustScanner for FsTrustScanner {
             .collect();
         per_file.sort_by(|a, b| a.asset.path.cmp(&b.asset.path));
 
-        let mut merkle_material = String::new();
+        let mut merkle_hasher = blake3::Hasher::new();
         let mut asset_entries = Vec::with_capacity(per_file.len());
         let mut surface_signals = Vec::new();
         let mut raw_signals = walk.symlink_escapes;
         let mut inline_suppressions = Vec::new();
         for item in per_file {
-            merkle_material.push_str(&item.asset.path);
-            merkle_material.push(':');
-            merkle_material.push_str(&item.asset.blake3_hash);
-            merkle_material.push('\n');
+            merkle_hasher.update(item.asset.path.as_bytes());
+            merkle_hasher.update(b":");
+            merkle_hasher.update(item.asset.blake3_hash.as_bytes());
+            merkle_hasher.update(b"\n");
             asset_entries.push(item.asset);
             if let Some(s) = item.surface {
                 surface_signals.push(s);
@@ -360,7 +352,7 @@ impl ITrustScanner for FsTrustScanner {
 
         Ok(TrustWorkspaceSnapshot {
             root_dir: canon_root.to_string_lossy().to_string(),
-            merkle_root: blake3_hex(merkle_material.as_bytes()),
+            merkle_root: merkle_hasher.finalize().to_hex().to_string(),
             scanned_at_ms,
             files_inspected: asset_entries.len(),
             files_skipped_excluded: walk.skipped_excluded,

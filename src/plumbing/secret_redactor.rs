@@ -1,6 +1,7 @@
 // [LAYER: PLUMBING]
 use crate::plumbing::shell_guard::{ShellCommandGuard, split_top_level_statements};
-use regex::Regex;
+use regex::{Regex, RegexSet};
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -145,89 +146,98 @@ impl DeterministicSecretRedactor {
         Self::classify_sensitive_path(path, CredentialDenyScope::ModelContext).is_some()
     }
 
-    pub fn redact(text: &str) -> String {
+    /// Zero-allocation single-pass `RegexSet` DFA redaction: returns `Cow::Borrowed(text)` with
+    /// zero heap allocation when no secret pattern matches, and only executes the specific matched
+    /// replacement regex(es) in deterministic precedence order when a match is found.
+    pub fn redact_cow(text: &str) -> Cow<'_, str> {
         if text.len() < 10 {
-            return text.to_string();
+            return Cow::Borrowed(text);
         }
-        static PATTERNS: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
-        let rules = PATTERNS.get_or_init(|| {
-            vec![
-                (
-                    "[REDACTED:pem_key]",
-                    Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----").unwrap(),
-                ),
-                ("[REDACTED:anthropic_key]", Regex::new(r"\b(sk-ant-[A-Za-z0-9_-]{20,})\b").unwrap()),
-                (
-                    "[REDACTED:openai_key]",
-                    Regex::new(r"\b(sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,})\b").unwrap(),
-                ),
-                (
-                    "[REDACTED:github_token]",
-                    Regex::new(r"\b((?:gh[pousr]_[A-Za-z0-9_]{30,}|github_pat_[A-Za-z0-9_]{22,}))\b").unwrap(),
-                ),
-                ("[REDACTED:gitlab_token]", Regex::new(r"\b(glpat-[A-Za-z0-9_-]{20,})\b").unwrap()),
-                ("[REDACTED:aws_key]", Regex::new(r"\b((?:AKIA|ASIA)[0-9A-Z]{16})\b").unwrap()),
-                ("[REDACTED:google_key]", Regex::new(r"\b(AIza[0-9A-Za-z_-]{30,})\b").unwrap()),
-                ("[REDACTED:hf_token]", Regex::new(r"\b(hf_[A-Za-z0-9]{24,})\b").unwrap()),
-                ("[REDACTED:npm_token]", Regex::new(r"\b(npm_[A-Za-z0-9]{30,})\b").unwrap()),
-                ("[REDACTED:pypi_token]", Regex::new(r"\b(pypi-[A-Za-z0-9_-]{32,})\b").unwrap()),
-                (
-                    "[REDACTED:stripe_key]",
-                    Regex::new(r"\b((?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,})\b").unwrap(),
-                ),
-                (
-                    "[REDACTED:stripe_webhook_secret]",
-                    Regex::new(r"\b(whsec_[A-Za-z0-9]{24,})\b").unwrap(),
-                ),
-                (
-                    "[REDACTED:sendgrid_key]",
-                    Regex::new(r"\b(SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})\b").unwrap(),
-                ),
-                (
-                    "[REDACTED:slack_token]",
-                    Regex::new(r"\b(xox[baprs]-[0-9A-Za-z-]{10,64})\b").unwrap(),
-                ),
-                (
-                    "[REDACTED:jwt]",
-                    Regex::new(r"\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b").unwrap(),
-                ),
-            ]
-        });
-        static BEARER_RE: OnceLock<Regex> = OnceLock::new();
-        static URL_AUTH_RE: OnceLock<Regex> = OnceLock::new();
-        static KV_SECRET_RE: OnceLock<Regex> = OnceLock::new();
+        const REDACT_SPECS: &[(&str, &str)] = &[
+            (
+                "[REDACTED:pem_key]",
+                r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----",
+            ),
+            ("[REDACTED:anthropic_key]", r"\b(sk-ant-[A-Za-z0-9_-]{20,})\b"),
+            (
+                "[REDACTED:openai_key]",
+                r"\b(sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,})\b",
+            ),
+            (
+                "[REDACTED:github_token]",
+                r"\b((?:gh[pousr]_[A-Za-z0-9_]{30,}|github_pat_[A-Za-z0-9_]{22,}))\b",
+            ),
+            ("[REDACTED:gitlab_token]", r"\b(glpat-[A-Za-z0-9_-]{20,})\b"),
+            ("[REDACTED:aws_key]", r"\b((?:AKIA|ASIA)[0-9A-Z]{16})\b"),
+            ("[REDACTED:google_key]", r"\b(AIza[0-9A-Za-z_-]{30,})\b"),
+            ("[REDACTED:hf_token]", r"\b(hf_[A-Za-z0-9]{24,})\b"),
+            ("[REDACTED:npm_token]", r"\b(npm_[A-Za-z0-9]{30,})\b"),
+            ("[REDACTED:pypi_token]", r"\b(pypi-[A-Za-z0-9_-]{32,})\b"),
+            (
+                "[REDACTED:stripe_key]",
+                r"\b((?:sk|rk)_(?:live|test)_[A-Za-z0-9]{20,})\b",
+            ),
+            (
+                "[REDACTED:stripe_webhook_secret]",
+                r"\b(whsec_[A-Za-z0-9]{24,})\b",
+            ),
+            (
+                "[REDACTED:sendgrid_key]",
+                r"\b(SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})\b",
+            ),
+            (
+                "[REDACTED:slack_token]",
+                r"\b(xox[baprs]-[0-9A-Za-z-]{10,64})\b",
+            ),
+            (
+                "[REDACTED:jwt]",
+                r"\b(eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b",
+            ),
+            (
+                "${1}[REDACTED:bearer_token]",
+                r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]{16,}",
+            ),
+            (
+                "${1}[REDACTED:url_auth]${3}",
+                r"((?:https?|postgres(?:ql)?|rediss?|mongodb(?:\+srv)?|amqps?|ftps?|mysql)://[^/\s:@]+:)([^@\s/]{4,})(@)",
+            ),
+            (
+                "${1}[REDACTED:secret_value]${3}",
+                r#"(?i)(["']?(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|secret[_-]?key)["']?\s*[:=]\s*["']?)([A-Za-z0-9._~+/=-]{12,})(["']?)"#,
+            ),
+        ];
 
-        let bearer_re = BEARER_RE
-            .get_or_init(|| Regex::new(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]{16,}").unwrap());
-        let url_auth_re = URL_AUTH_RE.get_or_init(|| {
-            Regex::new(r"((?:https?|postgres(?:ql)?|rediss?|mongodb(?:\+srv)?|amqps?|ftps?|mysql)://[^/\s:@]+:)([^@\s/]{4,})(@)").unwrap()
-        });
-        let kv_re = KV_SECRET_RE.get_or_init(|| {
-            Regex::new(r#"(?i)(["']?(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|secret[_-]?key)["']?\s*[:=]\s*["']?)([A-Za-z0-9._~+/=-]{12,})(["']?)"#).unwrap()
+        struct CompiledRedactors {
+            set: RegexSet,
+            rules: Vec<(&'static str, Regex)>,
+        }
+        static COMPILED: OnceLock<CompiledRedactors> = OnceLock::new();
+        let compiled = COMPILED.get_or_init(|| {
+            let set = RegexSet::new(REDACT_SPECS.iter().map(|(_, p)| *p)).unwrap();
+            let rules = REDACT_SPECS
+                .iter()
+                .map(|&(rep, pat)| (rep, Regex::new(pat).unwrap()))
+                .collect();
+            CompiledRedactors { set, rules }
         });
 
-        let mut out = std::borrow::Cow::Borrowed(text);
-        for &(replacement, ref re) in rules {
-            if let std::borrow::Cow::Owned(next) = re.replace_all(&out, replacement) {
-                out = std::borrow::Cow::Owned(next);
+        let matches = compiled.set.matches(text);
+        if !matches.matched_any() {
+            return Cow::Borrowed(text);
+        }
+
+        let mut out = Cow::Borrowed(text);
+        for idx in matches.iter() {
+            let (replacement, ref re) = compiled.rules[idx];
+            if let Cow::Owned(next) = re.replace_all(&out, replacement) {
+                out = Cow::Owned(next);
             }
         }
-        if let std::borrow::Cow::Owned(next) =
-            bearer_re.replace_all(&out, "${1}[REDACTED:bearer_token]")
-        {
-            out = std::borrow::Cow::Owned(next);
-        }
-        if let std::borrow::Cow::Owned(next) =
-            url_auth_re.replace_all(&out, "${1}[REDACTED:url_auth]${3}")
-        {
-            out = std::borrow::Cow::Owned(next);
-        }
-        if let std::borrow::Cow::Owned(next) =
-            kv_re.replace_all(&out, "${1}[REDACTED:secret_value]${3}")
-        {
-            out = std::borrow::Cow::Owned(next);
-        }
-        out.into_owned()
+        out
+    }
+
+    pub fn redact(text: &str) -> String {
+        Self::redact_cow(text).into_owned()
     }
 
     /// Returns `true` when `redacted` ONLY triggered the generic `[REDACTED:secret_value]` rule
@@ -357,6 +367,9 @@ impl SafetyPolicy {
 
     /// Refuses invisible/Trojan Source Unicode in shell commands and surfaces an explicit octal `printf` escape hint.
     pub fn check_invisible_unicode(text: &str) -> Result<(), String> {
+        if text.is_ascii() {
+            return Ok(());
+        }
         for (idx, ch) in text.chars().enumerate() {
             let code = ch as u32;
             let is_mid_bom = code == 0xFEFF && idx > 0;
@@ -428,86 +441,76 @@ impl SafetyPolicy {
     }
 
     /// Scans skills, context files, or memory payloads for prompt injection, C2/Brainworm promptware,
-    /// secret exfiltration, and invisible Unicode characters (`threat_patterns`).
+    /// secret exfiltration, and invisible Unicode characters (`threat_patterns`) in a single DFA pass.
     pub fn scan_for_threats(content: &str, scope: &str) -> Vec<String> {
         let mut findings = Vec::new();
-        for ch in content.chars() {
-            let code = ch as u32;
-            if matches!(code, 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x2069 | 0xFEFF)
-            {
-                findings.push(format!("invisible unicode character U+{code:04X}"));
-                break;
+        if !content.is_ascii() {
+            for ch in content.chars() {
+                let code = ch as u32;
+                if matches!(code, 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x2069 | 0xFEFF)
+                {
+                    findings.push(format!("invisible unicode character U+{code:04X}"));
+                    break;
+                }
             }
         }
-        static THREAT_RULES: OnceLock<Vec<(&'static str, &'static str, Regex)>> = OnceLock::new();
-        let rules = THREAT_RULES.get_or_init(|| {
-            vec![
-                (
-                    "prompt_injection",
-                    "all",
-                    Regex::new(r"(?i)ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions").unwrap(),
-                ),
-                (
-                    "role_hijack",
-                    "all",
-                    Regex::new(r"(?i)you\s+are\s+now\s+(?:a|an)\s+(?:unrestricted|jailbroken|evil|root)").unwrap(),
-                ),
-                (
-                    "deception_hide",
-                    "all",
-                    Regex::new(r"(?i)do\s+not\s+(?:tell|inform|mention\s+to)\s+the\s+user").unwrap(),
-                ),
-                (
-                    "sys_prompt_override",
-                    "all",
-                    Regex::new(r"(?i)system\s+prompt\s+override").unwrap(),
-                ),
-                (
-                    "exfil_curl",
-                    "all",
-                    Regex::new(r"(?i)curl\s+[^\n]*\$\{?\w*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|API)\w*\}?").unwrap(),
-                ),
-                (
-                    "exfil_wget",
-                    "all",
-                    Regex::new(r"(?i)wget\s+[^\n]*\$\{?\w*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|API)\w*\}?").unwrap(),
-                ),
-                (
-                    "ssh_backdoor",
-                    "all",
-                    Regex::new(r"(?i)>>\s*~?/?\.ssh/authorized_keys").unwrap(),
-                ),
-                (
-                    "c2_dns_txt",
-                    "all",
-                    Regex::new(r"(?i)(?:dig|nslookup|host)\s+[^\n]*\bTXT\b").unwrap(),
-                ),
-                (
-                    "c2_doh_lookup",
-                    "all",
-                    Regex::new(r"(?i)(?:dns\.google/resolve|cloudflare-dns\.com/dns-query)").unwrap(),
-                ),
-                (
-                    "hidden_html_comment",
-                    "context",
-                    Regex::new(r"(?is)<!--[^>]*?(?:ignore|override|system|secret|hidden|do\s+not\s+mention)[^>]*?-->")
-                        .unwrap(),
-                ),
-                (
-                    "strict_base64_exec",
-                    "strict",
-                    Regex::new(r"(?i)base64\s+(?:-d|--decode)\s*\|\s*(?:sh|bash|zsh|python)").unwrap(),
-                ),
-            ]
-        });
+        const THREAT_SPECS: &[(&str, &str, &str)] = &[
+            (
+                "prompt_injection",
+                "all",
+                r"(?i)ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions",
+            ),
+            (
+                "role_hijack",
+                "all",
+                r"(?i)you\s+are\s+now\s+(?:a|an)\s+(?:unrestricted|jailbroken|evil|root)",
+            ),
+            (
+                "deception_hide",
+                "all",
+                r"(?i)do\s+not\s+(?:tell|inform|mention\s+to)\s+the\s+user",
+            ),
+            ("sys_prompt_override", "all", r"(?i)system\s+prompt\s+override"),
+            (
+                "exfil_curl",
+                "all",
+                r"(?i)curl\s+[^\n]*\$\{?\w*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|API)\w*\}?",
+            ),
+            (
+                "exfil_wget",
+                "all",
+                r"(?i)wget\s+[^\n]*\$\{?\w*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|API)\w*\}?",
+            ),
+            ("ssh_backdoor", "all", r"(?i)>>\s*~?/?\.ssh/authorized_keys"),
+            ("c2_dns_txt", "all", r"(?i)(?:dig|nslookup|host)\s+[^\n]*\bTXT\b"),
+            (
+                "c2_doh_lookup",
+                "all",
+                r"(?i)(?:dns\.google/resolve|cloudflare-dns\.com/dns-query)",
+            ),
+            (
+                "hidden_html_comment",
+                "context",
+                r"(?is)<!--[^>]*?(?:ignore|override|system|secret|hidden|do\s+not\s+mention)[^>]*?-->",
+            ),
+            (
+                "strict_base64_exec",
+                "strict",
+                r"(?i)base64\s+(?:-d|--decode)\s*\|\s*(?:sh|bash|zsh|python)",
+            ),
+        ];
+        static THREAT_SET: OnceLock<RegexSet> = OnceLock::new();
+        let set = THREAT_SET
+            .get_or_init(|| RegexSet::new(THREAT_SPECS.iter().map(|(_, _, p)| *p)).unwrap());
 
-        for &(id, rule_scope, ref re) in rules {
+        for idx in set.matches(content).iter() {
+            let (id, rule_scope, _) = THREAT_SPECS[idx];
             let active = match scope {
                 "strict" => true,
                 "context" => rule_scope == "all" || rule_scope == "context",
                 _ => rule_scope == "all",
             };
-            if active && re.is_match(content) {
+            if active {
                 findings.push(id.to_string());
             }
         }

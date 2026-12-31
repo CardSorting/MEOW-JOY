@@ -65,6 +65,33 @@ pub fn current_unix_nanos() -> u128 {
         .unwrap_or(0)
 }
 
+struct ChildKillGuard {
+    child: Option<std::process::Child>,
+}
+
+impl ChildKillGuard {
+    fn new(child: std::process::Child) -> Self {
+        Self { child: Some(child) }
+    }
+
+    fn as_mut(&mut self) -> &mut std::process::Child {
+        self.child.as_mut().expect("child already disarmed")
+    }
+
+    fn disarm(&mut self) {
+        self.child = None;
+    }
+}
+
+impl Drop for ChildKillGuard {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
 fn run_command_bounded(
     mut cmd: Command,
     timeout_ms: u64,
@@ -78,12 +105,13 @@ fn run_command_bounded(
         } else {
             Stdio::null()
         });
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to spawn command: {e}"))?;
-    let mut stdout_pipe = child.stdout.take();
+    let mut guard = ChildKillGuard::new(
+        cmd.spawn()
+            .map_err(|e| format!("failed to spawn command: {e}"))?,
+    );
+    let mut stdout_pipe = guard.as_mut().stdout.take();
     let stderr_pipe = if capture_stderr {
-        child.stderr.take()
+        guard.as_mut().stderr.take()
     } else {
         None
     };
@@ -114,13 +142,15 @@ fn run_command_bounded(
     let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(50));
     let mut poll_us: u64 = 200;
     let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break st,
+        match guard.as_mut().try_wait() {
+            Ok(Some(st)) => {
+                guard.disarm();
+                break st;
+            }
             Ok(None) => {
                 let now = Instant::now();
                 if now >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    drop(guard);
                     let _ = out_reader.join();
                     if let Some(er) = err_reader {
                         let _ = er.join();
@@ -133,8 +163,7 @@ fn run_command_bounded(
                 poll_us = (poll_us.saturating_mul(2)).min(10_000);
             }
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                drop(guard);
                 let _ = out_reader.join();
                 if let Some(er) = err_reader {
                     let _ = er.join();
@@ -355,7 +384,10 @@ fn is_single_path_git_tracked_fail_closed(workspace_root: &Path, clean_rel: &str
         .arg(workspace_root)
         .args(["ls-files", "-z", "--", clean_rel]);
     match run_command_bounded(cmd, 3_000, 1024, false) {
-        Ok(res) if res.output.status.success() => !res.output.stdout.is_empty(),
+        // Note: hitting the 1024B cap closes stdout (SIGPIPE -> non-zero exit), which itself proves tracked!
+        Ok(res) if res.output.status.success() || res.stdout_truncated => {
+            !res.output.stdout.is_empty()
+        }
         _ => true,
     }
 }
@@ -387,7 +419,9 @@ pub fn batch_tracked_git_paths(workspace_root: &Path, rel_paths: &[String]) -> H
             cmd.arg(c);
         }
         match run_command_bounded(cmd, 5_000, 2 * 1024 * 1024, false) {
-            Ok(res) if res.output.status.success() => {
+            // If stdout hit the read cap, SIGPIPE may produce a non-zero exit status even though
+            // git ran cleanly; parse all confirmed entries and re-probe unconfirmed ones individually.
+            Ok(res) if res.output.status.success() || res.stdout_truncated => {
                 for raw in res.output.stdout.split(|b| *b == 0) {
                     if raw.is_empty() {
                         continue;

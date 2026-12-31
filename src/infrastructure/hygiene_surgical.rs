@@ -7,28 +7,23 @@ use crate::infrastructure::hygiene_ops::{
     current_unix_nanos, measure_path_bounded_nanos, remove_dir_all_confined_healing,
     try_acquire_build_dir_locks,
 };
-use crate::plumbing::hygiene_utils::{extract_cargo_hash_suffix, parse_rust_hashed_artifact_stem};
-use std::collections::{HashMap, HashSet};
+use crate::plumbing::hygiene_utils::{parse_cargo_hash_u64, parse_rust_hashed_artifact_stem};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 const COHORT_WINDOW_SECS: u64 = 600;
 const MAX_DISCOVERED_PROFILES: usize = 24;
+const MAX_PROFILE_SCAN_ENTRIES: usize = 256;
 const NANOS_PER_SEC: u128 = 1_000_000_000;
 
 struct HashedDepArtifact {
-    path: PathBuf,
+    file_name: OsString,
+    cargo_hash: Option<u64>,
     len: u64,
     mtime_nanos: u128,
-}
-
-impl HashedDepArtifact {
-    #[inline]
-    fn cargo_hash(&self) -> Option<&str> {
-        let name = self.path.file_name()?.to_str()?;
-        extract_cargo_hash_suffix(name)
-    }
 }
 
 fn is_cargo_profile_dir(dir: &Path) -> bool {
@@ -48,17 +43,18 @@ fn discover_cargo_profile_dirs(target_dir: &Path) -> Vec<PathBuf> {
     };
     let mut top_dirs: Vec<PathBuf> = top_entries
         .flatten()
+        .take(MAX_PROFILE_SCAN_ENTRIES)
         .filter_map(|e| {
-            let p = e.path();
-            let m = fs::symlink_metadata(&p).ok()?;
-            if m.file_type().is_symlink() || !m.is_dir() {
+            let ft = e.file_type().ok()?;
+            if ft.is_symlink() || !ft.is_dir() {
                 return None;
             }
-            let name = e.file_name().to_string_lossy().to_string();
+            let name_os = e.file_name();
+            let name = name_os.to_string_lossy();
             if name.starts_with('.') || name == "doc" || name == "tmp" || name == "package" {
                 return None;
             }
-            Some(p)
+            Some(e.path())
         })
         .collect();
     top_dirs.sort();
@@ -73,17 +69,18 @@ fn discover_cargo_profile_dirs(target_dir: &Path) -> Vec<PathBuf> {
         if let Ok(sub_entries) = fs::read_dir(&dir) {
             let mut sub_dirs: Vec<PathBuf> = sub_entries
                 .flatten()
+                .take(MAX_PROFILE_SCAN_ENTRIES)
                 .filter_map(|e| {
-                    let p = e.path();
-                    let m = fs::symlink_metadata(&p).ok()?;
-                    if m.file_type().is_symlink() || !m.is_dir() {
+                    let ft = e.file_type().ok()?;
+                    if ft.is_symlink() || !ft.is_dir() {
                         return None;
                     }
-                    let name = e.file_name().to_string_lossy().to_string();
+                    let name_os = e.file_name();
+                    let name = name_os.to_string_lossy();
                     if name.starts_with('.') || name == "doc" {
                         return None;
                     }
-                    Some(p)
+                    Some(e.path())
                 })
                 .collect();
             sub_dirs.sort();
@@ -101,10 +98,11 @@ fn discover_cargo_profile_dirs(target_dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Summarizes or executes nanosecond-ordered, cohort-safe surgical pruning inside a warm Rust `target/`:
-/// 1. Prunes stale `incremental/` sessions strictly outside both `min_age_secs` and the active cohort.
+/// 1. Prunes stale `incremental/` sessions strictly outside both `min_age_secs` and the active cohort,
+///    failing closed if the bounded walk was truncated (never deleting an unverified active session).
 /// 2. Deduplicates `deps/` hashed Cargo artifacts using full `u128` nanosecond mtimes (never inverting
 ///    newer vs older hashes created within the same second!) while protecting the co-active build cohort.
-/// 3. Synchronizes orphan `.fingerprint/<crate>-<hash>/` cleanup for dead hashes actually pruned.
+/// 3. Synchronizes orphan `.fingerprint/<crate>-<hash>/` cleanup using zero-alloc `u64` Cargo hashes.
 pub fn surgical_rust_target_pass(
     target_dir: &Path,
     min_age_secs: u64,
@@ -131,6 +129,7 @@ pub fn surgical_rust_target_pass(
     let mut reclaimed_bytes = 0u64;
     let mut removed_files = 0usize;
     let mut budget = max_entries.clamp(2_000, 40_000);
+    let mut path_scratch = PathBuf::with_capacity(256);
 
     let profile_dirs = discover_cargo_profile_dirs(target_dir);
     for prof_dir in profile_dirs {
@@ -140,8 +139,8 @@ pub fn surgical_rust_target_pass(
 
         let deps_dir = prof_dir.join("deps");
         let mut newest_profile_nanos = 0u128;
-        let mut groups: HashMap<(String, String), Vec<HashedDepArtifact>> =
-            HashMap::with_capacity(256);
+        let mut groups: FxHashMap<(String, String), Vec<HashedDepArtifact>> =
+            FxHashMap::with_capacity_and_hasher(256, Default::default());
         if let Ok(deps_meta) = fs::symlink_metadata(&deps_dir) {
             if !deps_meta.file_type().is_symlink() && deps_meta.is_dir() {
                 if let Ok(entries) = fs::read_dir(&deps_dir) {
@@ -169,12 +168,16 @@ pub fn surgical_rust_target_pass(
                             newest_profile_nanos = mtime_nanos;
                         }
                         let name_os = entry.file_name();
-                        let name = name_os.to_string_lossy();
-                        let Some(key) = parse_rust_hashed_artifact_stem(&name) else {
-                            continue;
+                        let (key, cargo_hash) = {
+                            let name = name_os.to_string_lossy();
+                            let Some(k) = parse_rust_hashed_artifact_stem(&name) else {
+                                continue;
+                            };
+                            (k, parse_cargo_hash_u64(&name))
                         };
                         groups.entry(key).or_default().push(HashedDepArtifact {
-                            path: entry.path(),
+                            file_name: name_os,
+                            cargo_hash,
                             len: m.len(),
                             mtime_nanos,
                         });
@@ -184,7 +187,7 @@ pub fn surgical_rust_target_pass(
         }
         let cohort_cutoff_nanos = newest_profile_nanos.saturating_sub(cohort_window_nanos);
 
-        // 1. Prune stale incremental session directories
+        // 1. Prune stale incremental session directories (fail-closed if measurement was truncated!)
         let inc_dir = prof_dir.join("incremental");
         if let Ok(inc_meta) = fs::symlink_metadata(&inc_dir) {
             if !inc_meta.file_type().is_symlink() && inc_meta.is_dir() {
@@ -201,8 +204,11 @@ pub fn surgical_rust_target_pass(
                             continue;
                         }
                         let crate_path = crate_entry.path();
-                        let (bytes, files, newest_nanos, _) =
+                        let (bytes, files, newest_nanos, truncated) =
                             measure_path_bounded_nanos(&crate_path, &mut budget);
+                        if truncated {
+                            continue;
+                        }
                         let age_nanos = now_nanos.saturating_sub(newest_nanos);
                         let outside_cohort =
                             cohort_window_nanos == 0 || newest_nanos < cohort_cutoff_nanos;
@@ -219,17 +225,19 @@ pub fn surgical_rust_target_pass(
         }
 
         // 2. Prune superseded `deps/` artifacts ordered by full nanosecond timestamps
-        let mut live_hashes: HashSet<String> = HashSet::new();
-        let mut pruned_hashes: HashSet<String> = HashSet::new();
+        let mut live_hashes: FxHashSet<u64> = FxHashSet::default();
+        let mut pruned_hashes: FxHashSet<u64> = FxHashSet::default();
+        path_scratch.clear();
+        path_scratch.push(&deps_dir);
         for (_key, mut versions) in groups {
-            versions.sort_by(|a, b| {
+            versions.sort_unstable_by(|a, b| {
                 b.mtime_nanos
                     .cmp(&a.mtime_nanos)
-                    .then_with(|| b.path.cmp(&a.path))
+                    .then_with(|| b.file_name.cmp(&a.file_name))
             });
             if let Some(newest) = versions.first() {
-                if let Some(h) = newest.cargo_hash() {
-                    live_hashes.insert(h.to_string());
+                if let Some(h) = newest.cargo_hash {
+                    live_hashes.insert(h);
                 }
             }
             if versions.len() <= 1 {
@@ -240,16 +248,24 @@ pub fn surgical_rust_target_pass(
                 let in_active_cohort =
                     cohort_window_nanos > 0 && old.mtime_nanos >= cohort_cutoff_nanos;
                 if age_nanos < min_age_nanos || in_active_cohort {
-                    if let Some(h) = old.cargo_hash() {
-                        live_hashes.insert(h.to_string());
+                    if let Some(h) = old.cargo_hash {
+                        live_hashes.insert(h);
                     }
                     continue;
                 }
-                if dry_run || fs::remove_file(&old.path).is_ok() {
+                let removed = if dry_run {
+                    true
+                } else {
+                    path_scratch.push(&old.file_name);
+                    let ok = fs::remove_file(&path_scratch).is_ok();
+                    path_scratch.pop();
+                    ok
+                };
+                if removed {
                     reclaimed_bytes = reclaimed_bytes.saturating_add(old.len);
                     removed_files = removed_files.saturating_add(1);
-                    if let Some(h) = old.cargo_hash() {
-                        pruned_hashes.insert(h.to_string());
+                    if let Some(h) = old.cargo_hash {
+                        pruned_hashes.insert(h);
                     }
                 }
             }
@@ -275,10 +291,10 @@ pub fn surgical_rust_target_pass(
                             }
                             let name_os = fp_entry.file_name();
                             let name = name_os.to_string_lossy();
-                            let Some(h) = extract_cargo_hash_suffix(&name) else {
+                            let Some(h) = parse_cargo_hash_u64(&name) else {
                                 continue;
                             };
-                            if !pruned_hashes.contains(h) {
+                            if !pruned_hashes.contains(&h) {
                                 continue;
                             }
                             let fp_path = fp_entry.path();

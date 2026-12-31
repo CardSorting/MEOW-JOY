@@ -22,13 +22,13 @@ use crate::domain::rot_rules::{ResolvedEdge, analyze_workspace_rot, is_file_loca
 use crate::plumbing::code_types::FileAnalysis;
 use crate::plumbing::oxc_analyzer::{analyze_js_ts_file, is_oxc_supported_extension};
 use crate::plumbing::path_utils::{
-    compute_directory_depth, count_parent_traversals, is_example_or_doc_path, is_test_file_path,
-    normalize_slashes, resolve_workspace_import_target,
+    count_parent_traversals, is_example_or_doc_path, is_test_file_path, normalize_slashes,
+    resolve_workspace_import_target,
 };
 use crate::plumbing::polyglot_scanner::analyze_polyglot_file;
 use crate::plumbing::rot_healer::blake3_hex;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -130,10 +130,11 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
         let graph_start = Instant::now();
         let n = analyses.len();
         let mut known_files: HashSet<String> = HashSet::with_capacity(n);
-        let mut path_to_idx: FxHashMap<String, usize> = FxHashMap::default();
+        let mut path_to_idx: FxHashMap<&str, usize> =
+            FxHashMap::with_capacity_and_hasher(n, Default::default());
         for (i, a) in analyses.iter().enumerate() {
             known_files.insert(a.relative_path.clone());
-            path_to_idx.insert(a.relative_path.clone(), i);
+            path_to_idx.insert(a.relative_path.as_str(), i);
         }
 
         let mut comp_roots: HashSet<String> = config
@@ -157,8 +158,9 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
         let fat_warn = config.global.file_size_tiers.fat_module_warning;
         let tier2_max = config.global.file_size_tiers.tier2_max;
 
-        let mut raw_edges: Vec<(u32, u32)> = Vec::new();
-        let mut resolved_edges: Vec<ResolvedEdge> = Vec::new();
+        let mut raw_edges: Vec<(u32, u32)> = Vec::with_capacity(n.saturating_mul(2));
+        let mut resolved_edges: Vec<ResolvedEdge> = Vec::with_capacity(n.saturating_mul(2));
+        let mut seen_targets: FxHashSet<usize> = FxHashSet::default();
 
         for (i, a) in analyses.iter().enumerate() {
             total_lines += a.metrics.line_count;
@@ -324,7 +326,7 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
             }
 
             // Import checks: depth (SPI-102), Domain I/O purity (SPI-105), and edge resolution
-            let mut seen_targets: HashSet<usize> = HashSet::new();
+            seen_targets.clear();
             for imp in &a.imports {
                 let hops = count_parent_traversals(&imp.specifier);
                 if hops > max_rel_depth {
@@ -363,7 +365,7 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
                 if let Some(target_path) =
                     resolve_workspace_import_target(rel, &imp.specifier, &known_files)
                 {
-                    if let Some(&target_idx) = path_to_idx.get(&target_path) {
+                    if let Some(&target_idx) = path_to_idx.get(target_path.as_str()) {
                         if target_idx != i {
                             // Runtime edge for cycle/topology (skip pure `import type` and Rust structural `mod` mounts)
                             if !imp.is_type_only
@@ -396,8 +398,6 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
                     }
                 }
             }
-
-            let _ = compute_directory_depth(rel);
         }
 
         // Cross-zone dependency boundary checks (SPI-205, SPI-206)
@@ -568,7 +568,7 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
             options.rot_local_only,
         );
         for d in rot_outcome.diagnostics {
-            if let Some(&idx) = path_to_idx.get(&d.file) {
+            if let Some(&idx) = path_to_idx.get(d.file.as_str()) {
                 let b = &analyses[idx].bypass;
                 if b.has_file_bypass || b.ignored_rules.iter().any(|r| r == &d.code || r == "ALL") {
                     bypassed_count += 1;
@@ -594,7 +594,7 @@ impl<'a, S: IWorkspaceScanner, C: IAnalysisCache> SpiderEngine<'a, S, C> {
                 .iter()
                 .filter_map(|p| {
                     let clean = normalize_slashes(p).trim_start_matches("./").to_string();
-                    path_to_idx.get(&clean).map(|&idx| idx as u32)
+                    path_to_idx.get(clean.as_str()).map(|&idx| idx as u32)
                 })
                 .collect();
             if seeds.is_empty() {

@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" role="img" aria-labelledby="title desc" data-plate-id="03-sweeper-hardening-before-after" data-visual-version="v2.0.0">
+  <title id="title">WORKSPACE HYGIENE SWEEPER — BEFORE vs AFTER (PASSES 1–8)</title>
+  <desc id="desc">External .trash staging with embedded timestamps, fail-closed truncation guards, and bounded 128-workspace GC eliminate Git pollution and state sprawl.</desc>
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#162033" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="zenithGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <style>
+      .f-sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+      .f-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+  <rect width="1600" height="900" fill="#0B1220"/>
+  <rect width="1600" height="900" fill="url(#grid)" opacity="0.45"/>
+  <text x="64" y="88" class="f-sans" font-size="40" font-weight="800" fill="#F8FAFC">WORKSPACE HYGIENE SWEEPER — BEFORE vs AFTER (PASSES 1…</text>
+  <text x="64" y="126" class="f-sans" font-size="20" font-weight="500" fill="#38BDF8">Root-Cause Remediation of 100k+ Untracked Git Files, State Sprawl &amp; Fail-Open Tru…</text>
+  <rect x="1220" y="50" width="316" height="76" rx="14" fill="#0A2E25" stroke="#10B981" stroke-width="2"/>
+  <text x="1378" y="84" text-anchor="middle" class="f-sans" font-size="24" font-weight="800" fill="#10B981">ZERO POLLUTION</text>
+  <text x="1378" y="108" text-anchor="middle" class="f-mono" font-size="14" fill="#94A3B8">24 hardening tests</text>
+  <rect x="64" y="184" width="686" height="610" rx="20" fill="#111B2E" stroke="#F43F5E" stroke-width="2.5"/>
+  <rect x="96" y="212" width="110" height="36" rx="10" fill="#F43F5E"/>
+  <text x="151" y="236" text-anchor="middle" class="f-sans" font-size="16" font-weight="800" fill="#FFFFFF">BEFORE</text>
+  <text x="222" y="236" class="f-sans" font-size="24" font-weight="700" fill="#F8FAFC">BEFORE (v1.0.0 DEFECTS)</text>
+  <text x="96" y="298" class="f-mono" font-size="18" font-weight="600" fill="#38BDF8">In-Repo Staging &amp; Unbounded State Sprawl</text>
+  <rect x="96" y="328" width="622" height="64" rx="12" fill="#33250B" stroke="#F59E0B" stroke-width="2"/>
+  <text x="118" y="367" class="f-sans" font-size="19" font-weight="600" fill="#F8FAFC">Renamed target/ to .meow-sweep-trash-* inside Git t…</text>
+  <rect x="96" y="412" width="622" height="64" rx="12" fill="#33121E" stroke="#F43F5E" stroke-width="2"/>
+  <text x="118" y="451" class="f-sans" font-size="19" font-weight="600" fill="#F8FAFC">Interrupted sweep exposed 100,000+ untracked Git fi…</text>
+  <rect x="96" y="496" width="622" height="64" rx="12" fill="#33121E" stroke="#F43F5E" stroke-width="2"/>
+  <text x="118" y="535" class="f-sans" font-size="19" font-weight="600" fill="#F8FAFC">Read-only audit spawned state dir + .lock per temp …</text>
+  <rect x="96" y="580" width="622" height="64" rx="12" fill="#33121E" stroke="#F43F5E" stroke-width="2"/>
+  <text x="118" y="619" class="f-sans" font-size="19" font-weight="600" fill="#F8FAFC">removal_failures reset backoff -&gt; infinite retry th…</text>
+  <rect x="96" y="708" width="622" height="56" rx="12" fill="#33121E" stroke="#F43F5E" stroke-width="1.5"/>
+  <text x="116" y="743" class="f-mono" font-size="18" font-weight="700" fill="#F43F5E">100,000+ untracked files</text>
+  <text x="698" y="743" text-anchor="end" class="f-mono" font-size="17" fill="#94A3B8">2,737+ orphaned state dirs</text>
+  <line x1="768" y1="489" x2="826" y2="489" stroke="#38BDF8" stroke-width="5" stroke-linecap="round"/>
+  <polygon points="834,489 816,476 816,502" fill="#38BDF8"/>
+  <rect x="850" y="184" width="686" height="610" rx="20" fill="#111B2E" stroke="#10B981" stroke-width="2.5"/>
+  <rect x="882" y="212" width="110" height="36" rx="10" fill="#10B981"/>
+  <text x="937" y="236" text-anchor="middle" class="f-sans" font-size="16" font-weight="800" fill="#FFFFFF">AFTER</text>
+  <text x="1008" y="236" class="f-sans" font-size="24" font-weight="700" fill="#F8FAFC">AFTER (v2.0.0 HARDENED)</text>
+  <text x="882" y="298" class="f-mono" font-size="18" font-weight="600" fill="#38BDF8">External O(1) Staging &amp; Bounded Fail-Closed GC</text>
+  <rect x="882" y="328" width="622" height="64" rx="12" fill="#0E2A3F" stroke="#38BDF8" stroke-width="2"/>
+  <text x="904" y="367" class="f-sans" font-size="19" font-weight="600" fill="#F8FAFC">O(1) rename out of repo into &lt;state_root&gt;/.trash/</text>
+  <rect x="882" y="412" width="622" height="64" rx="12" fill="#0A2E25" stroke="#10B981" stroke-width="2"/>
+  <text x="904" y="451" class="f-sans" font-size="19" font-weight="600" fill="#F8FAFC">Embedded staged_at_ms defeats POSIX rename() mtime …</text>
+  <rect x="882" y="496" width="622" height="64" rx="12" fill="#0A2E25" stroke="#10B981" stroke-width="2"/>
+  <text x="904" y="535" class="f-sans" font-size="19" font-weight="600" fill="#F8FAFC">Audit creates 0 files/dirs/locks; EXDEV deletes in-…</text>
+  <rect x="882" y="580" width="622" height="64" rx="12" fill="#0A2E25" stroke="#10B981" stroke-width="2"/>
+  <text x="904" y="619" class="f-sans" font-size="19" font-weight="600" fill="#F8FAFC">128-workspace lock-free GC + exponential failure ba…</text>
+  <rect x="882" y="708" width="622" height="56" rx="12" fill="#0A2E25" stroke="#10B981" stroke-width="1.5"/>
+  <text x="902" y="743" class="f-mono" font-size="18" font-weight="700" fill="#10B981">0 untracked Git files</text>
+  <text x="1484" y="743" text-anchor="end" class="f-mono" font-size="17" fill="#94A3B8">0 audit writes · 128 dir cap</text>
+  <line x1="64" y1="844" x2="1536" y2="844" stroke="#23324D" stroke-width="1"/>
+  <text x="64" y="874" class="f-sans" font-size="15" font-weight="500" fill="#94A3B8">External .trash staging with embedded timestamps, fail-closed truncation guards, and bounded 128-workspace GC eli…</text>
+  <text x="1536" y="874" text-anchor="end" class="f-mono" font-size="13" fill="#94A3B8">MEOW-JOY · v2.0.0 · SVG Fallback Plate</text>
+</svg>

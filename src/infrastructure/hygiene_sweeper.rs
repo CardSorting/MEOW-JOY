@@ -359,11 +359,12 @@ impl WorkspaceHygieneSweeper {
             }
 
             // Bounded self-pruning state GC prevents unbounded external state dir growth.
+            // Manual `--force` sweeps drain the full backlog immediately.
             let active_dir = workspace_hygiene_state_dir(&canon_root, self.state_root.as_deref());
             let _ = prune_hygiene_state_root(
                 self.state_root.as_deref(),
                 Some(&active_dir),
-                false,
+                force,
             );
         }
 

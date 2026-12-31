@@ -14,6 +14,9 @@ use crate::plumbing::rot_healer::{
 
 pub fn extract_bypass_directives(content: &str) -> BypassInfo {
     let mut info = BypassInfo::default();
+    if !content.contains("@joyzoning-") {
+        return info;
+    }
     let tag = "@joyzoning-bypass";
     let ignore_tag = "@joyzoning-ignore";
     for line in content.lines() {

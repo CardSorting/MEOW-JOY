@@ -10,67 +10,70 @@ pub fn blake3_hex(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
+#[inline]
+fn is_clone_norm_keyword(ident: &str) -> bool {
+    matches!(
+        ident,
+        "if" | "else"
+            | "for"
+            | "while"
+            | "do"
+            | "switch"
+            | "case"
+            | "default"
+            | "return"
+            | "throw"
+            | "try"
+            | "catch"
+            | "finally"
+            | "const"
+            | "let"
+            | "var"
+            | "function"
+            | "async"
+            | "await"
+            | "new"
+            | "class"
+            | "extends"
+            | "super"
+            | "this"
+            | "typeof"
+            | "instanceof"
+            | "in"
+            | "of"
+            | "break"
+            | "continue"
+            | "fn"
+            | "match"
+            | "loop"
+            | "pub"
+            | "mut"
+            | "struct"
+            | "enum"
+            | "impl"
+            | "def"
+            | "elif"
+            | "except"
+            | "pass"
+            | "true"
+            | "false"
+            | "null"
+            | "undefined"
+            | "None"
+            | "Some"
+            | "Ok"
+            | "Err"
+    )
+}
+
 /// Computes a normalized clone hash from a sequence of raw source text representing a function body.
-/// Strips comments/whitespace, normalizes string/number literals and local identifiers, and returns
-/// `(token_count, blake3_hex_prefix_16)` if the body has at least `min_tokens` meaningful tokens.
+/// Streams normalized tokens directly into a stack-allocated `blake3::Hasher` with compile-time
+/// keyword matching (zero intermediate `HashSet` or `String` heap allocations per function).
 pub fn compute_normalized_clone_hash(body: &str, min_tokens: usize) -> Option<(usize, String)> {
-    const KEYWORDS: &[&str] = &[
-        "if",
-        "else",
-        "for",
-        "while",
-        "do",
-        "switch",
-        "case",
-        "default",
-        "return",
-        "throw",
-        "try",
-        "catch",
-        "finally",
-        "const",
-        "let",
-        "var",
-        "function",
-        "async",
-        "await",
-        "new",
-        "class",
-        "extends",
-        "super",
-        "this",
-        "typeof",
-        "instanceof",
-        "in",
-        "of",
-        "break",
-        "continue",
-        "fn",
-        "match",
-        "loop",
-        "pub",
-        "mut",
-        "struct",
-        "enum",
-        "impl",
-        "def",
-        "elif",
-        "except",
-        "pass",
-        "true",
-        "false",
-        "null",
-        "undefined",
-        "None",
-        "Some",
-        "Ok",
-        "Err",
-    ];
-    let kw_set: HashSet<&str> = KEYWORDS.iter().copied().collect();
     let bytes = body.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
-    let mut normalized = String::with_capacity(body.len() / 2);
+    let mut hasher = blake3::Hasher::new();
     let mut token_count = 0usize;
 
     while i < len {
@@ -97,7 +100,7 @@ pub fn compute_normalized_clone_hash(body: &str, min_tokens: usize) -> Option<(u
             i = (i + 2).min(len);
             continue;
         }
-        // String / template literals -> $STR
+        // String / template literals -> $S
         if b == b'"' || b == b'\'' || b == b'`' {
             let quote = b;
             i += 1;
@@ -109,7 +112,7 @@ pub fn compute_normalized_clone_hash(body: &str, min_tokens: usize) -> Option<(u
                 }
             }
             i = (i + 1).min(len);
-            normalized.push_str("$S ");
+            hasher.update(b"$S ");
             token_count += 1;
             continue;
         }
@@ -120,7 +123,7 @@ pub fn compute_normalized_clone_hash(body: &str, min_tokens: usize) -> Option<(u
             {
                 i += 1;
             }
-            normalized.push_str("$N ");
+            hasher.update(b"$N ");
             token_count += 1;
             continue;
         }
@@ -133,17 +136,17 @@ pub fn compute_normalized_clone_hash(body: &str, min_tokens: usize) -> Option<(u
                 i += 1;
             }
             let ident = &body[start..i];
-            if kw_set.contains(ident) {
-                normalized.push_str(ident);
+            if is_clone_norm_keyword(ident) {
+                hasher.update(ident.as_bytes());
             } else {
-                normalized.push_str("$I");
+                hasher.update(b"$I");
             }
-            normalized.push(' ');
+            hasher.update(b" ");
             token_count += 1;
             continue;
         }
         // Punctuation / operators
-        normalized.push(b as char);
+        hasher.update(&[b]);
         token_count += 1;
         i += 1;
     }
@@ -151,8 +154,8 @@ pub fn compute_normalized_clone_hash(body: &str, min_tokens: usize) -> Option<(u
     if token_count < min_tokens {
         return None;
     }
-    let digest = blake3_hex(normalized.as_bytes());
-    Some((token_count, digest[..16].to_string()))
+    let hex = hasher.finalize().to_hex();
+    Some((token_count, hex.as_str()[..16].to_string()))
 }
 
 /// Detects blocks of >= 4 consecutive lines of commented-out executable code (template-literal safe).

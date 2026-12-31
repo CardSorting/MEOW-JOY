@@ -12,22 +12,48 @@ use crate::domain::visual_docs::{
     VisualSweepReport, compute_archive_merkle_root, plan_visual_doc_sweep,
 };
 use crate::infrastructure::hygiene_fs::remove_dir_all_confined_healing;
-use crate::infrastructure::workspace_fs::atomic_write_file_raw;
+use crate::infrastructure::workspace_fs::{
+    atomic_write_file_raw, read_bytes_bounded, read_text_file_bounded,
+};
 use crate::plumbing::path_utils::normalize_slashes;
 use crate::plumbing::rot_healer::blake3_hex;
 use crate::plumbing::traversal_guard::is_ignored_workspace_dir;
 use fs2::FileExt;
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SEAL_SCHEMA_VERSION: u32 = 1;
 const MAX_MARKDOWN_REF_SCAN_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_ARCHIVE_ASSET_BYTES: usize = 64 * 1024 * 1024;
+const MAX_SEAL_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_VISUAL_SCAN_ENTRIES: usize = 50_000;
 const MAX_VISUAL_SCAN_DEPTH: usize = 16;
 const MAX_SEAL_ALLOC_ATTEMPTS: u32 = 1_024;
+
+/// Streams a regular file through a fixed 64 KiB stack buffer into `blake3::Hasher`, returning
+/// `(byte_len, blake3_hex)` in O(1) RAM without loading multi-MB archive payloads into the heap.
+fn blake3_file_streaming(path: &Path) -> Result<(u64, String), String> {
+    let mut f = fs::File::open(path)
+        .map_err(|e| format!("Failed to open '{}': {e}", path.display()))?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = f
+            .read(&mut buf)
+            .map_err(|e| format!("Failed to read '{}': {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total = total.saturating_add(n as u64);
+    }
+    Ok((total, hasher.finalize().to_hex().to_string()))
+}
 
 static VISUAL_STAGING_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -179,8 +205,8 @@ fn stage_candidates_for_archive(
         if meta.file_type().is_symlink() || !meta.is_file() {
             continue;
         }
-        let bytes =
-            fs::read(&canon_src).map_err(|e| format!("Failed to read '{}': {e}", cand.path))?;
+        let bytes = read_bytes_bounded(&canon_src, MAX_ARCHIVE_ASSET_BYTES)
+            .map_err(|e| format!("Failed to read '{}': {e}", cand.path))?;
         let digest = blake3_hex(&bytes);
         staged.push((
             canon_src,
@@ -263,9 +289,8 @@ fn write_and_seal_bundle(
             })?;
         }
         atomic_write_file_raw(&dest, payload)?;
-        let verify_bytes = fs::read(&dest)
+        let (_, verify_hash) = blake3_file_streaming(&dest)
             .map_err(|e| format!("Failed to re-read archived '{}': {e}", dest.display()))?;
-        let verify_hash = blake3_hex(&verify_bytes);
         if verify_hash != entry.blake3 {
             return Err(format!(
                 "Archive integrity mismatch for '{}' (expected {}, got {}); aborting without touching source",
@@ -387,7 +412,7 @@ fn verify_single_bundle(bdir: &Path, seal_path: &Path) -> ArchiveBundleStatus {
         .and_then(|s| s.to_str())
         .unwrap_or("unknown")
         .to_string();
-    let raw = match fs::read_to_string(seal_path) {
+    let raw = match read_text_file_bounded(seal_path, MAX_SEAL_MANIFEST_BYTES) {
         Ok(s) => s,
         Err(e) => {
             return ArchiveBundleStatus {
@@ -446,7 +471,11 @@ fn verify_single_bundle(bdir: &Path, seal_path: &Path) -> ArchiveBundleStatus {
 }
 
 fn verify_archived_entry(bdir: &Path, entry: &ArchivedAssetEntry, issues: &mut Vec<String>) {
-    if entry.archived_rel_path.contains("..") {
+    if entry.archived_rel_path.is_empty()
+        || entry.archived_rel_path.starts_with('/')
+        || entry.archived_rel_path.contains('\\')
+        || entry.archived_rel_path.contains("..")
+    {
         issues.push(format!(
             "Unsafe archived path '{}'",
             entry.archived_rel_path
@@ -454,33 +483,34 @@ fn verify_archived_entry(bdir: &Path, entry: &ArchivedAssetEntry, issues: &mut V
         return;
     }
     let fpath = bdir.join(&entry.archived_rel_path);
-    if !fpath.is_file() {
+    let Ok(meta) = fs::symlink_metadata(&fpath) else {
         issues.push(format!(
             "Missing archived file '{}'",
             entry.archived_rel_path
         ));
         return;
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        issues.push(format!(
+            "Archived entry '{}' is a symlink or non-file",
+            entry.archived_rel_path
+        ));
+        return;
     }
-    if fs::metadata(&fpath)
-        .map(|m| !m.permissions().readonly())
-        .unwrap_or(false)
-    {
+    if !meta.permissions().readonly() {
         issues.push(format!(
             "Archived file '{}' is writable (seal broken)",
             entry.archived_rel_path
         ));
     }
-    match fs::read(&fpath) {
-        Ok(bytes) => {
-            if bytes.len() as u64 != entry.bytes {
+    match blake3_file_streaming(&fpath) {
+        Ok((actual_len, actual_hash)) => {
+            if actual_len != entry.bytes {
                 issues.push(format!(
                     "Size mismatch for '{}' (expected {}, actual {})",
-                    entry.archived_rel_path,
-                    entry.bytes,
-                    bytes.len()
+                    entry.archived_rel_path, entry.bytes, actual_len
                 ));
             }
-            let actual_hash = blake3_hex(&bytes);
             if actual_hash != entry.blake3 {
                 issues.push(format!(
                     "BLAKE3 tamper detected in '{}' (expected {}, actual {})",
@@ -509,7 +539,7 @@ fn scan_active_docs_and_visuals(
         .canonicalize()
         .unwrap_or_else(|_| archive_dir.to_path_buf());
     let mut all_paths = Vec::new();
-    let mut md_files: Vec<(String, String)> = Vec::new();
+    let mut referenced = HashSet::new();
     let mut budget = MAX_VISUAL_SCAN_ENTRIES;
     let mut stack = vec![(canon_root.to_path_buf(), String::new(), 0usize)];
 
@@ -551,25 +581,23 @@ fn scan_active_docs_and_visuals(
                 }
             } else if ft.is_file() {
                 let is_md = rel.len() >= 3 && rel[rel.len() - 3..].eq_ignore_ascii_case(".md");
-                all_paths.push(rel.clone());
                 if is_md
                     && entry
                         .metadata()
                         .map(|m| m.len() <= MAX_MARKDOWN_REF_SCAN_BYTES)
                         .unwrap_or(false)
                 {
-                    if let Ok(content) = fs::read_to_string(&path) {
-                        md_files.push((rel, content));
+                    if let Ok(content) =
+                        read_text_file_bounded(&path, MAX_MARKDOWN_REF_SCAN_BYTES as usize)
+                    {
+                        collect_referenced_paths(&rel, &content, &mut referenced);
                     }
                 }
+                all_paths.push(rel);
             }
         }
     }
 
-    let mut referenced = HashSet::new();
-    for (rel, content) in &md_files {
-        collect_referenced_paths(rel, content, &mut referenced);
-    }
     all_paths.sort();
     (all_paths, referenced)
 }

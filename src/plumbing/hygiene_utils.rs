@@ -273,6 +273,21 @@ pub fn compute_failure_backoff_ms(
     base_backoff_ms.saturating_mul(mult).min(max_backoff_ms)
 }
 
+/// Extracts the embedded `staged_at_ms` timestamp from an external staged trash directory name
+/// formatted as `<ws_hash>-<pid>-<staged_at_ms>-<seq>`.
+/// Immune to POSIX `rename()` preserving the source directory's old mtime!
+pub fn parse_staged_trash_timestamp_ms(name: &str) -> Option<u64> {
+    let mut parts = name.rsplitn(4, '-');
+    let _seq = parts.next()?.parse::<u64>().ok()?;
+    let staged_ms = parts.next()?.parse::<u64>().ok()?;
+    let _pid = parts.next()?.parse::<u32>().ok()?;
+    let ws_hash = parts.next()?;
+    if ws_hash.is_empty() {
+        return None;
+    }
+    Some(staged_ms)
+}
+
 /// Returns `true` when `path` looks like an OS ephemeral temporary directory (e.g. `/tmp`,
 /// `/private/tmp`, `/var/folders/.../T/`, or Windows `\AppData\Local\Temp\`).
 pub fn is_ephemeral_temp_workspace_path(path: &str) -> bool {
@@ -315,6 +330,13 @@ pub fn extract_cargo_hash_suffix(file_name: &str) -> Option<&str> {
     } else {
         None
     }
+}
+
+/// Parses the 16-hex-char Cargo hash suffix directly into a `u64` with zero heap allocation.
+#[inline]
+pub fn parse_cargo_hash_u64(file_name: &str) -> Option<u64> {
+    let hex = extract_cargo_hash_suffix(file_name)?;
+    u64::from_str_radix(hex, 16).ok()
 }
 
 /// Normalizes and validates a relative path for `protected_paths` matching.

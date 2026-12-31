@@ -802,10 +802,10 @@ fn scan_pattern_rules(
         if trimmed.is_empty() || is_comment_or_regex_line(trimmed) {
             continue;
         }
-        let matches = rule_set.matches(trimmed);
-        if !matches.matched_any() {
+        if !rule_set.is_match(trimmed) {
             continue;
         }
+        let matches = rule_set.matches(trimmed);
         for rule_idx in matches.iter() {
             if (applicable_mask & (1u64 << rule_idx)) == 0 || matched_counts[rule_idx] >= 3 {
                 continue;

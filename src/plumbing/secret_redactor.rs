@@ -47,98 +47,154 @@ const PROTECTED_INSTRUCTION_FILES: &[&str] = &[
 pub struct DeterministicSecretRedactor;
 
 impl DeterministicSecretRedactor {
-    /// Evaluates component-wise, case-folded credential path rules and returns a safe rule label
-    /// (never echoing resolved symlink targets to the model context).
+    /// Evaluates component-wise, case-folded credential path rules with **0 heap allocations**
+    /// for all paths up to 32 segments deep (never echoing resolved symlink targets to model context).
     pub fn classify_sensitive_path(path: &str, scope: CredentialDenyScope) -> Option<&'static str> {
-        let norm = path.replace('\\', "/");
-        let mut segments: Vec<String> = Vec::new();
-        for raw in norm.split('/') {
+        #[inline]
+        fn is_dotenv_secret(seg: &str) -> bool {
+            if seg.eq_ignore_ascii_case(".env") {
+                return true;
+            }
+            if seg.len() > 5 && seg.as_bytes()[..5].eq_ignore_ascii_case(b".env.") {
+                return !ALLOWED_DOTENV_TEMPLATES
+                    .iter()
+                    .any(|tpl| seg.eq_ignore_ascii_case(tpl));
+            }
+            false
+        }
+
+        fn classify_segments(segments: &[&str], scope: CredentialDenyScope) -> Option<&'static str> {
+            let file_name = *segments.last()?;
+
+            // Process-level high-value credential stores (blocked everywhere)
+            for (i, &seg) in segments.iter().enumerate() {
+                let next = segments.get(i + 1).copied();
+                if seg.eq_ignore_ascii_case(".ssh") {
+                    return Some("SSH keys and config (~/.ssh)");
+                }
+                if seg.eq_ignore_ascii_case(".gnupg") {
+                    return Some("GPG keyring (~/.gnupg)");
+                }
+                if (seg.eq_ignore_ascii_case(".heav3ns") || seg.eq_ignore_ascii_case(".codewhale"))
+                    && next.is_some_and(|n| {
+                        n.eq_ignore_ascii_case("credentials")
+                            || n.eq_ignore_ascii_case("secrets")
+                            || n.eq_ignore_ascii_case("config.json")
+                    })
+                {
+                    return Some("Agent runtime credentials (~/.heav3ns)");
+                }
+                if seg.eq_ignore_ascii_case("library")
+                    && next.is_some_and(|n| n.eq_ignore_ascii_case("keychains"))
+                {
+                    return Some("macOS Keychain store (~/Library/Keychains)");
+                }
+            }
+            if file_name.eq_ignore_ascii_case(".anthropic_oauth.json")
+                || file_name.eq_ignore_ascii_case("bws_cache.enc.json")
+                || file_name.eq_ignore_ascii_case("id_rsa")
+                || file_name.eq_ignore_ascii_case("id_ed25519")
+                || file_name.eq_ignore_ascii_case("id_ecdsa")
+            {
+                return Some("Private authentication key material");
+            }
+
+            if scope == CredentialDenyScope::Process {
+                return None;
+            }
+
+            // ModelContext-level secrets (blocked in model read/search/diff tools)
+            if is_dotenv_secret(file_name) || segments.iter().any(|&s| is_dotenv_secret(s)) {
+                return Some("Environment secret file (.env)");
+            }
+            if file_name.eq_ignore_ascii_case(".npmrc")
+                || file_name.eq_ignore_ascii_case(".pypirc")
+                || file_name.eq_ignore_ascii_case(".netrc")
+                || file_name.eq_ignore_ascii_case(".git-credentials")
+                || file_name.eq_ignore_ascii_case(".pgpass")
+            {
+                return Some("Package/registry credential file");
+            }
+
+            for (i, &seg) in segments.iter().enumerate() {
+                let next = segments.get(i + 1).copied();
+                if seg.eq_ignore_ascii_case(".aws") {
+                    return Some("AWS credentials (~/.aws)");
+                }
+                if seg.eq_ignore_ascii_case(".kube") {
+                    return Some("Kubernetes kubeconfig (~/.kube)");
+                }
+                if seg.eq_ignore_ascii_case(".azure") {
+                    return Some("Azure CLI credentials (~/.azure)");
+                }
+                if seg.eq_ignore_ascii_case(".config")
+                    && next.is_some_and(|n| n.eq_ignore_ascii_case("gcloud"))
+                {
+                    return Some("Google Cloud credentials (~/.config/gcloud)");
+                }
+                if seg.eq_ignore_ascii_case(".docker")
+                    && next.is_some_and(|n| n.eq_ignore_ascii_case("config.json"))
+                {
+                    return Some("Docker registry auth (~/.docker/config.json)");
+                }
+                if seg.eq_ignore_ascii_case(".cargo")
+                    && next.is_some_and(|n| {
+                        n.eq_ignore_ascii_case("credentials")
+                            || n.eq_ignore_ascii_case("credentials.toml")
+                    })
+                {
+                    return Some("Cargo registry token (~/.cargo/credentials)");
+                }
+            }
+            None
+        }
+
+        let mut stack = [""; 32];
+        let mut stack_len = 0usize;
+        let mut overflow: Option<Vec<&str>> = None;
+
+        for raw in path.split(['/', '\\']) {
             if raw.is_empty() || raw == "." {
                 continue;
             }
-            if raw == ".." {
-                if segments.last().is_some_and(|s| s != "..") {
-                    segments.pop();
+            if let Some(ref mut vec) = overflow {
+                if raw == ".." {
+                    if vec.last().is_some_and(|&s| s != "..") {
+                        vec.pop();
+                    } else {
+                        vec.push("..");
+                    }
                 } else {
-                    segments.push("..".to_string());
+                    vec.push(raw);
                 }
+            } else if raw == ".." {
+                if stack_len > 0 && stack[stack_len - 1] != ".." {
+                    stack_len -= 1;
+                } else if stack_len < stack.len() {
+                    stack[stack_len] = "..";
+                    stack_len += 1;
+                } else {
+                    let mut v = Vec::with_capacity(48);
+                    v.extend_from_slice(&stack[..stack_len]);
+                    v.push("..");
+                    overflow = Some(v);
+                }
+            } else if stack_len < stack.len() {
+                stack[stack_len] = raw;
+                stack_len += 1;
             } else {
-                segments.push(raw.to_ascii_lowercase());
+                let mut v = Vec::with_capacity(48);
+                v.extend_from_slice(&stack[..stack_len]);
+                v.push(raw);
+                overflow = Some(v);
             }
-        }
-        if segments.is_empty() {
-            return None;
-        }
-        let file_name = segments.last().map(String::as_str).unwrap_or("");
-
-        // Process-level high-value credential stores (blocked everywhere)
-        for (i, seg) in segments.iter().enumerate() {
-            let next = segments.get(i + 1).map(String::as_str);
-            if seg == ".ssh" {
-                return Some("SSH keys and config (~/.ssh)");
-            }
-            if seg == ".gnupg" {
-                return Some("GPG keyring (~/.gnupg)");
-            }
-            if (seg == ".heav3ns" || seg == ".codewhale")
-                && matches!(next, Some("credentials" | "secrets" | "config.json"))
-            {
-                return Some("Agent runtime credentials (~/.heav3ns)");
-            }
-            if seg == "library" && next == Some("keychains") {
-                return Some("macOS Keychain store (~/Library/Keychains)");
-            }
-        }
-        if matches!(
-            file_name,
-            ".anthropic_oauth.json" | "bws_cache.enc.json" | "id_rsa" | "id_ed25519" | "id_ecdsa"
-        ) {
-            return Some("Private authentication key material");
         }
 
-        if scope == CredentialDenyScope::Process {
-            return None;
+        if let Some(ref vec) = overflow {
+            classify_segments(vec.as_slice(), scope)
+        } else {
+            classify_segments(&stack[..stack_len], scope)
         }
-
-        // ModelContext-level secrets (blocked in model read/search/diff tools)
-        if file_name == ".env"
-            || (file_name.starts_with(".env.") && !ALLOWED_DOTENV_TEMPLATES.contains(&file_name))
-            || segments.iter().any(|s| {
-                s == ".env"
-                    || (s.starts_with(".env.") && !ALLOWED_DOTENV_TEMPLATES.contains(&s.as_str()))
-            })
-        {
-            return Some("Environment secret file (.env)");
-        }
-        if matches!(
-            file_name,
-            ".npmrc" | ".pypirc" | ".netrc" | ".git-credentials" | ".pgpass"
-        ) {
-            return Some("Package/registry credential file");
-        }
-
-        for (i, seg) in segments.iter().enumerate() {
-            let next = segments.get(i + 1).map(String::as_str);
-            if seg == ".aws" {
-                return Some("AWS credentials (~/.aws)");
-            }
-            if seg == ".kube" {
-                return Some("Kubernetes kubeconfig (~/.kube)");
-            }
-            if seg == ".azure" {
-                return Some("Azure CLI credentials (~/.azure)");
-            }
-            if seg == ".config" && next == Some("gcloud") {
-                return Some("Google Cloud credentials (~/.config/gcloud)");
-            }
-            if seg == ".docker" && next == Some("config.json") {
-                return Some("Docker registry auth (~/.docker/config.json)");
-            }
-            if seg == ".cargo" && matches!(next, Some("credentials" | "credentials.toml")) {
-                return Some("Cargo registry token (~/.cargo/credentials)");
-            }
-        }
-        None
     }
 
     #[inline]
@@ -221,11 +277,10 @@ impl DeterministicSecretRedactor {
             CompiledRedactors { set, rules }
         });
 
-        let matches = compiled.set.matches(text);
-        if !matches.matched_any() {
+        if !compiled.set.is_match(text) {
             return Cow::Borrowed(text);
         }
-
+        let matches = compiled.set.matches(text);
         let mut out = Cow::Borrowed(text);
         for idx in matches.iter() {
             let (replacement, ref re) = compiled.rules[idx];
@@ -503,6 +558,9 @@ impl SafetyPolicy {
         let set = THREAT_SET
             .get_or_init(|| RegexSet::new(THREAT_SPECS.iter().map(|(_, _, p)| *p)).unwrap());
 
+        if !set.is_match(content) {
+            return findings;
+        }
         for idx in set.matches(content).iter() {
             let (id, rule_scope, _) = THREAT_SPECS[idx];
             let active = match scope {

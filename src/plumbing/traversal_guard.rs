@@ -71,9 +71,20 @@ pub fn is_likely_binary_extension(file_name: &str) -> bool {
     let Some((_, raw_ext)) = file_name.rsplit_once('.') else {
         return false;
     };
-    let ext = raw_ext.to_ascii_lowercase();
+    let raw_bytes = raw_ext.as_bytes();
+    if raw_bytes.is_empty() || raw_bytes.len() > 16 {
+        return false;
+    }
+    let mut stack_buf = [0u8; 16];
+    for (dst, &b) in stack_buf.iter_mut().zip(raw_bytes.iter()) {
+        *dst = b.to_ascii_lowercase();
+    }
+    let ext = match std::str::from_utf8(&stack_buf[..raw_bytes.len()]) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
     matches!(
-        ext.as_str(),
+        ext,
         "rlib"
             | "rmeta"
             | "o"

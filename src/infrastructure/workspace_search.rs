@@ -389,7 +389,9 @@ where
             if hits.len() >= max_results || budget.is_exhausted() || is_cancelled() {
                 break;
             }
-            if entry.depth > 12 || entry.likely_binary || entry.size_bytes > 2 * 1024 * 1024 {
+            // Do NOT skip on cached `entry.size_bytes > 2 MiB`: an externally shrunk file keeps
+            // parent dir mtime unchanged, so `search_file_lines` validates live `fs::metadata().len()`.
+            if entry.depth > 12 || entry.likely_binary {
                 continue;
             }
             search_file_lines(
